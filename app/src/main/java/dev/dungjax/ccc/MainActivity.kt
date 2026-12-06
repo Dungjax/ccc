@@ -38,7 +38,7 @@ class MainActivity : Activity() {
     private lateinit var fileLabel: TextView
     private lateinit var prefs: SharedPreferences
     private val runner by lazy { Runner(this) }
-    private val handler = Handler(Looper.getMainLooper())
+    private val uiHandler = Handler(Looper.getMainLooper())
     private val highlightTask = Runnable { Highlighter.apply(editor.text) }
 
     private var currentName = "main.cpp"
@@ -151,8 +151,8 @@ int main() {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     dirty = true
-                    handler.removeCallbacks(highlightTask)
-                    handler.postDelayed(highlightTask, 200)
+                    uiHandler.removeCallbacks(highlightTask)
+                    uiHandler.postDelayed(highlightTask, 200)
                 }
             })
         }
