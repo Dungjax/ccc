@@ -38,7 +38,11 @@ class Runner(private val ctx: Context) {
         val cmd = ArrayList<String>()
         cmd += File(usr, "bin/clang").path
         cmd += "--driver-mode=g++"
+        cmd += "--target=aarch64-linux-android24"
         cmd += "--sysroot=" + Toolchain.root(ctx).path
+        // The Termux sysroot has no libc/libm/libdl stubs; link against the device's own bionic.
+        cmd += "-L/system/lib64"
+        cmd += "-L" + File(usr, "lib").path
         cmd += "-isystem"
         cmd += File(usr, "include/c++/v1").path
         cmd += flags.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
