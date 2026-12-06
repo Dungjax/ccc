@@ -1,0 +1,49 @@
+name: Build Test APK
+
+on:
+  push:
+    branches:
+      - feature/scroll-fling-acceleration
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-test-release
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Fetch and build SDL3
+        run: bash scripts/fetch_sdl3.sh
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk ccc-ide-test.apk
+
+      - name: Publish test APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-test --yes --cleanup-tag || true
+          gh release create apk-test ccc-ide-test.apk \
+            --target "${GITHUB_SHA}" \
+            --title "CCC IDE (test APK)" \
+            --prerelease \
+            --notes "Test build from branch feature/scroll-fling-acceleration. Commit: ${GITHUB_SHA}. This is a pre-merge build; do not treat it as the stable release."
