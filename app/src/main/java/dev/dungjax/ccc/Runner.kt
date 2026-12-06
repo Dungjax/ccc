@@ -278,8 +278,8 @@ class Runner(private val ctx: Context) {
 
         val stdout = StringBuilder()
         val stderr = StringBuilder()
-        val outReader = readerThread(process.inputStream, stdout, "ccc-stdout", ::emit)
-        val errReader = readerThread(process.errorStream, stderr, "ccc-stderr", ::emit)
+        val outReader = readerThread(process.inputStream, stdout, "ccc-stdout", emit)
+        val errReader = readerThread(process.errorStream, stderr, "ccc-stderr", emit)
         outReader.start()
         errReader.start()
 
