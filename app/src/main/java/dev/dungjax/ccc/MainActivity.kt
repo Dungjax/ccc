@@ -203,7 +203,7 @@ int main(int argc, char* argv[]) {
                 }
             })
         }
-        val editorScroll = AcceleratedScrollView(this, prioritizeVerticalScroll = true).apply {
+        val editorScroll = AcceleratedScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Highlighter.BG)
             addView(editor, ViewGroup.LayoutParams(-1, -2))
@@ -539,20 +539,7 @@ int main(int argc, char* argv[]) {
      * Gives touch flings more travel without changing the 1:1 movement while the finger is down.
      * A 1.4x velocity boost is roughly 2x the fling distance.
      */
-    private class AcceleratedScrollView(
-        context: android.content.Context,
-        private val prioritizeVerticalScroll: Boolean = false,
-    ) : ScrollView(context) {
-        override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
-            // EditText requests that its parent never intercept touch events. That prevents
-            // this ScrollView from taking over vertical drag/fling gestures in the editor.
-            // Keep the normal behavior for output, but let the editor's vertical scroll
-            // container intercept after the usual touch slop has been crossed.
-            if (!prioritizeVerticalScroll) {
-                super.requestDisallowInterceptTouchEvent(disallowIntercept)
-            }
-        }
-
+    private class AcceleratedScrollView(context: android.content.Context) : ScrollView(context) {
         override fun fling(velocityY: Int) {
             val boostedVelocity = (velocityY.toDouble() * FLING_BOOST)
                 .toInt()
