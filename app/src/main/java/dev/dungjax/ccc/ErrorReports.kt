@@ -152,7 +152,7 @@ class ErrorReportStore(context: Context) {
         private const val MAX_REPORTS = 40
         private const val MAX_TOTAL_BYTES = 8L * 1024L * 1024L
         private const val MAX_AGE_MILLIS = 30L * 24L * 60L * 60L * 1000L
-        private const val MAX_LOG_CHARS = 64 * 1024
+        private const val MAX_LOG_CHARS = 1024 * 1024
         private const val MAX_STACK_CHARS = 32 * 1024
 
         fun newReport(
@@ -196,7 +196,12 @@ data class CrashMarker(
     companion object {
         fun read(file: File): CrashMarker? {
             if (!file.isFile || file.length() <= 0L) return null
-            val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return null
+            val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+            return parseText(text)
+        }
+
+        fun parseText(text: String): CrashMarker? {
+            val lines = text.lineSequence().toList()
             val records = lines.filter { it.startsWith("CCC_CRASH|") }.mapNotNull { line ->
                 val parts = line.split('|', limit = 3)
                 if (parts.size < 2) null else CrashMarker(
@@ -207,9 +212,15 @@ data class CrashMarker(
             }
             // terminate() records its C++ exception before abort() raises SIGABRT.
             // Prefer the more informative C++ record over the follow-up fatal signal.
-            return records.firstOrNull { it.kind == "UNHANDLED_EXCEPTION" }
+            val signalRecord = records.lastOrNull { it.kind == "SIGNAL" }
+            val primary = records.firstOrNull { it.kind == "UNHANDLED_EXCEPTION" }
                 ?: records.firstOrNull { it.kind == "TERMINATE" }
                 ?: records.lastOrNull()
+            return if (primary != null && primary.kind != "SIGNAL") {
+                primary.copy(signal = signalRecord?.signal)
+            } else {
+                primary
+            }
 remove old marker return        }
     }
 }
