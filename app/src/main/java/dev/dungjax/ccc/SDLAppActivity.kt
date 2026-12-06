@@ -57,6 +57,15 @@ class SDLAppActivity : SDLActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    // SDL calls finish() itself when SDL_main returns. Set the Activity result here,
+    // before Android snapshots the result for the caller (onDestroy may be too late).
+    override fun finish() {
+        if (!exitRequested) {
+            setResult(RESULT_OK, Intent().putExtra("ccc_sdl_exit", "normal"))
+        }
+        super.finish()
+    }
+
     override fun getLibraries(): Array<String> = arrayOf("SDL3")
 
     override fun getMainSharedObject(): String = intent.getStringExtra("lib") ?: ""
