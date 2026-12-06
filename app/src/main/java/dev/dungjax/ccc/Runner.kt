@@ -137,7 +137,12 @@ class Runner(private val ctx: Context) {
         if (result.launchError != null) emit("[Không khởi chạy được clang: ${result.launchError}]\n")
 
         val diagnostics = parseDiagnostics(result.stdout + "\n" + result.stderr)
-        val binary = if (result.exitCode == 0 && !result.timedOut && out.isFile) {
+        val errorCount = diagnostics.count { it.isError }
+        val warningCount = diagnostics.count { it.severity == "warning" }
+        if (errorCount > 0 || warningCount > 0) {
+            emit("[Clang diagnostics: $errorCount error(s), $warningCount warning(s)]\\n")
+        }
+        val binary = if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile) {
             out.setExecutable(true, false)
             emit("[Biên dịch xong, $elapsed ms]\n")
             out
@@ -169,14 +174,15 @@ class Runner(private val ctx: Context) {
         val objectFile = File(dir, "ccc_crash_runtime.o")
         val version = File(dir, "runtime-version")
         try {
+            if (version.takeIf { it.isFile }?.readText() != CRASH_RUNTIME_VERSION) {
+                source.delete()
+                objectFile.delete()
+                version.writeText(CRASH_RUNTIME_VERSION)
+            }
             if (!source.isFile || source.length() == 0L) {
                 ctx.assets.open("ccc_crash_runtime.cpp").use { input ->
                     source.outputStream().use { output -> input.copyTo(output) }
                 }
-            }
-            if (version.takeIf { it.isFile }?.readText() != CRASH_RUNTIME_VERSION) {
-                objectFile.delete()
-                version.writeText(CRASH_RUNTIME_VERSION)
             }
             if (objectFile.isFile && objectFile.length() > 0L) return objectFile
 
