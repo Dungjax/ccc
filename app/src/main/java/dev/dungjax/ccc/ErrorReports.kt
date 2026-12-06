@@ -43,6 +43,7 @@ data class ErrorReport(
         append("Program: ").append(program).append('\n')
         append("Stage: ").append(stage).append('\n')
         append("Message: ").append(message).append('\n')
+        append("Explanation: ").append(category.beginnerHint).append('\n')
         if (exitCode != null) append("Exit code: ").append(exitCode).append('\n')
         if (signal != null) append("Signal: ").append(signal).append(" (")
             .append(signalName(signal)).append(")\n")
@@ -196,17 +197,20 @@ data class CrashMarker(
         fun read(file: File): CrashMarker? {
             if (!file.isFile || file.length() <= 0L) return null
             val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return null
-            val relevant = lines.lastOrNull { it.startsWith("CCC_CRASH|") } ?: return null
-            val parts = relevant.split('|', limit = 3)
-            if (parts.size < 2) return null
-            val kind = parts[1]
-            val detail = parts.getOrNull(2).orEmpty()
-            return CrashMarker(
-                kind = kind,
-                detail = detail,
-                signal = if (kind == "SIGNAL") detail.toIntOrNull() else null,
-            )
-        }
+            val records = lines.filter { it.startsWith("CCC_CRASH|") }.mapNotNull { line ->
+                val parts = line.split('|', limit = 3)
+                if (parts.size < 2) null else CrashMarker(
+                    kind = parts[1],
+                    detail = parts.getOrNull(2).orEmpty(),
+                    signal = if (parts[1] == "SIGNAL") parts.getOrNull(2)?.toIntOrNull() else null,
+                )
+            }
+            // terminate() records its C++ exception before abort() raises SIGABRT.
+            // Prefer the more informative C++ record over the follow-up fatal signal.
+            return records.firstOrNull { it.kind == "UNHANDLED_EXCEPTION" }
+                ?: records.firstOrNull { it.kind == "TERMINATE" }
+                ?: records.lastOrNull()
+remove old marker return        }
     }
 }
 
