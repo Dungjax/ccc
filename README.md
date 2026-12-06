@@ -4,6 +4,7 @@
 
 ## Tính năng
 - Trình soạn thảo: tô màu cú pháp C++, tự thụt lề, thanh phím ký hiệu (`{ } ; # < >`…)
+- Tìm & thay thế: tìm tiến/lùi, phân biệt hoa thường, thay thế từng kết quả hoặc toàn bộ
 - Biên dịch bằng clang/lld + libc++ (C++17/20 đầy đủ), hiển thị lỗi/cảnh báo của trình biên dịch
 - Chạy chương trình, nhập stdin, giới hạn thời gian, nút dừng
 - Quản lý tệp, mở/xuất tệp từ bộ nhớ thiết bị (Storage Access Framework)
