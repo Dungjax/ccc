@@ -77,6 +77,24 @@ int main() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            init()
+        } catch (t: Throwable) {
+            showFatal(App.stackTrace(t))
+        }
+    }
+
+    private fun showFatal(text: String) {
+        val tv = TextView(this).apply {
+            this.text = "CCC gặp lỗi khi khởi động. Hãy chụp màn hình hoặc sao chép nội dung này gửi cho người phát triển:\n\n$text"
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            textSize = 12f
+        }
+        setContentView(ScrollView(this).apply { addView(tv) })
+    }
+
+    private fun init() {
         prefs = getSharedPreferences("ccc", MODE_PRIVATE)
         buildUi()
 
@@ -86,6 +104,12 @@ int main() {
         dirty = !f.isFile
         updateLabel()
         Highlighter.apply(editor.text)
+
+        val crash = File(filesDir, "crash.txt")
+        if (crash.isFile) {
+            append("Lần chạy trước app bị crash:\n" + crash.readText() + "\n")
+            crash.delete()
+        }
         if (!Toolchain.isInstalled(this)) {
             append("Chưa có trình biên dịch clang. Mở menu ⋮ → \"Cài toolchain\" để tải (cần Internet, một lần).\n")
         }
