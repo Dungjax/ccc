@@ -794,7 +794,7 @@ int main(int argc, char* argv[]) {
         ).toInt()
 
         fun updateLineCount(text: CharSequence?) {
-            val count = 1 + (text?.count { it == '\\n' } ?: 0)
+            val count = 1 + (text?.count { it == '\n' } ?: 0)
             if (count != lineCount) {
                 lineCount = count
                 val wantedWidth = (textPaint.measureText(count.toString()).toInt() + dp(18))
@@ -815,7 +815,7 @@ int main(int argc, char* argv[]) {
             super.onDraw(canvas)
             val layout = editor.layout ?: return
             val text = editor.text
-            val maxLine = 1 + text.count { it == '\\n' }
+            val maxLine = 1 + text.count { it == '\n' }
             val scrollY = scrollView?.scrollY ?: 0
             var lineStart = 0
 
@@ -831,7 +831,7 @@ int main(int argc, char* argv[]) {
                     )
                 }
                 if (lineIndex < maxLine - 1) {
-                    val newline = text.indexOf('\\n', lineStart)
+                    val newline = text.indexOf('\n', lineStart)
                     lineStart = if (newline >= 0) newline + 1 else text.length
                 }
             }
