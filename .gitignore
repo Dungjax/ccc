@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+*.apk
+toolchain-work/
+toolchain-aarch64.zip

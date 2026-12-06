@@ -1,0 +1,26 @@
+# CCC – IDE C++ chạy trên Android
+
+Ứng dụng Android soạn thảo, biên dịch bằng **clang thật** và chạy chương trình C++ ngay trên điện thoại (arm64).
+
+## Tính năng
+- Trình soạn thảo: tô màu cú pháp C++, tự thụt lề, thanh phím ký hiệu (`{ } ; # < >`…)
+- Biên dịch bằng clang/lld + libc++ (C++17/20 đầy đủ), hiển thị lỗi/cảnh báo của trình biên dịch
+- Chạy chương trình, nhập stdin, giới hạn thời gian, nút dừng
+- Quản lý tệp, mở/xuất tệp từ bộ nhớ thiết bị (Storage Access Framework)
+
+## Cách dùng
+1. Vào tab **Actions** của repo, chạy workflow **Toolchain** một lần. Nó đóng gói clang cho Android
+   từ các gói Termux và đưa lên Release `toolchain`.
+2. Workflow **Build APK** tự chạy mỗi lần push; tải `ccc-ide.apk` ở Release `apk-latest`, cài lên máy.
+3. Mở app → menu ⋮ → **Cài toolchain** (tải một lần, vài trăm MB) → bấm **▶ Chạy**.
+
+## Cấu trúc
+- `app/` – ứng dụng Android (Kotlin, không phụ thuộc thư viện ngoài)
+- `scripts/build_toolchain.py` – tạo gói clang `toolchain-aarch64.zip`
+- `.github/workflows/` – build APK và toolchain
+
+## Ghi chú kỹ thuật
+- `targetSdk = 28`: từ Android 10 hệ thống chặn thực thi tệp trong thư mục dữ liệu của app nhắm API ≥ 29.
+  Đặt 28 (như Termux) để chạy được clang và chương trình vừa biên dịch. Vì vậy không đưa lên Google Play được.
+- Chỉ hỗ trợ thiết bị arm64.
+- Cờ biên dịch, URL toolchain, giới hạn thời gian chỉnh trong menu ⋮ → **Cài đặt biên dịch**.

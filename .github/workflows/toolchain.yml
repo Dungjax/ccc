@@ -1,0 +1,25 @@
+name: Toolchain
+
+# Builds toolchain-aarch64.zip (clang for Android) from Termux packages and
+# publishes it as release "toolchain". The app downloads it on first run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build toolchain pack
+        run: python3 scripts/build_toolchain.py
+      - name: Publish release "toolchain"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete toolchain --yes --cleanup-tag || true
+          gh release create toolchain toolchain-aarch64.zip \
+            --title "Android clang toolchain (aarch64)" \
+            --notes "$(cat toolchain-work/PACKAGES.txt)"
