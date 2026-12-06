@@ -455,7 +455,6 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        lateinit var dialog: AlertDialog
         fun query() = findInput.text.toString()
         fun ignoreCase() = !caseSensitive.isChecked
 
@@ -496,11 +495,7 @@ int main(int argc, char* argv[]) {
             val content = editor.text.toString()
             val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
             val b = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
-            val selectionIsMatch = b > a && content.regionMatches(
-                a, needle, 0, needle.length, ignoreCase(),
-            )
-            val from = if (selectionIsMatch) a - 1 else a - 1
-            var index = content.lastIndexOf(needle, from, ignoreCase())
+            var index = content.lastIndexOf(needle, a - 1, ignoreCase())
             val wrapped = index < 0
             if (wrapped) index = content.lastIndexOf(needle, content.length - needle.length, ignoreCase())
             if (index < 0) {
@@ -538,8 +533,8 @@ int main(int argc, char* argv[]) {
             val cursor = (a + replacement.length).coerceIn(0, editor.text.length)
             editor.setSelection(cursor)
             val remaining = countMatches(editor.text.toString(), needle, ignoreCase())
-            status.text = "Đã thay thế 1 kết quả · Còn $remaining kết quả"
             if (remaining > 0) findNext()
+            status.text = "Đã thay thế 1 kết quả · Còn $remaining kết quả"
         }
 
         fun replaceAll() {
@@ -588,12 +583,11 @@ int main(int argc, char* argv[]) {
             LinearLayout.LayoutParams(-1, -2),
         )
 
-        dialog = AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("Tìm & thay thế")
             .setView(panel)
             .setNegativeButton("Đóng", null)
-            .create()
-        dialog.show()
+            .show()
         findInput.requestFocus()
     }
 
