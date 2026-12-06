@@ -5,6 +5,50 @@ import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
+data class CompilerDiagnostic(
+    val file: String,
+    val line: Int,
+    val column: Int,
+    val severity: String,
+    val message: String,
+) {
+    val isError: Boolean get() = severity == "error" || severity == "fatal error"
+}
+
+data class BuildOutcome(
+    val binary: File?,
+    val command: CommandOutcome,
+    val diagnostics: List<CompilerDiagnostic>,
+    val elapsedMillis: Long,
+    val crashRuntimeEnabled: Boolean,
+) {
+    val succeeded: Boolean get() = binary != null && command.exitCode == 0
+}
+
+data class RunOutcome(
+    val command: CommandOutcome,
+    val marker: CrashMarker?,
+    val category: ErrorCategory?,
+    val elapsedMillis: Long,
+)
+
+data class CommandOutcome(
+    val exitCode: Int?,
+    val stdout: String,
+    val stderr: String,
+    val timedOut: Boolean = false,
+    val manuallyStopped: Boolean = false,
+    val launchError: String? = null,
+) {
+    fun logs(): String = buildString {
+        append("=== stdout ===\n")
+        append(stdout.ifBlank { "(empty)\n" })
+        append("\n=== stderr ===\n")
+        append(stderr.ifBlank { "(empty)\n" })
+        if (launchError != null) append("\n=== launch error ===\n").append(launchError)
+    }
+}
+
 /** Compiles a .cpp with the bundled clang and runs the result. Call from a background thread. */
 class Runner(private val ctx: Context) {
     @Volatile
@@ -14,13 +58,14 @@ class Runner(private val ctx: Context) {
     var stopped = false
         private set
 
-    private fun prepareEnv(pb: ProcessBuilder) {
+    private fun prepareEnv(pb: ProcessBuilder, extra: Map<String, String> = emptyMap()) {
         val usr = Toolchain.usr(ctx)
         val env = pb.environment()
         env["LD_LIBRARY_PATH"] = File(usr, "lib").path
         env["PATH"] = File(usr, "bin").path + ":" + (env["PATH"] ?: "/system/bin")
         env["TMPDIR"] = ctx.cacheDir.path
         env["HOME"] = ctx.filesDir.path
+        for ((key, value) in extra) env[key] = value
     }
 
     fun stop() {
@@ -29,12 +74,17 @@ class Runner(private val ctx: Context) {
     }
 
     /**
-     * Compiles [src]. Normal mode builds an executable; [sdl] mode builds a shared library
-     * linked against libSDL3.so, to be hosted by SDLAppActivity.
-     * Returns the output file, or null if compilation failed.
+     * Compiles the user source plus a small, cached crash-reporting object. The helper is
+     * compiled separately as C++11, so a user's selected -std flag is not changed.
      */
-    fun build(src: File, flags: String, sdl: Boolean, emit: (String) -> Unit): File? {
+    fun build(src: File, flags: String, sdl: Boolean, emit: (String) -> Unit): BuildOutcome {
         val usr = Toolchain.usr(ctx)
+        val runtimeObject = ensureCrashRuntime(emit)
+        val crashEnabled = runtimeObject != null
+        if (!crashEnabled) {
+            emit("[CCC: Không biên dịch được runtime ghi nhận crash; chương trình vẫn sẽ được biên dịch bình thường.\n")
+        }
+
         val extra = ArrayList<String>()
         val out: File
         if (sdl) {
@@ -49,19 +99,15 @@ class Runner(private val ctx: Context) {
             out.delete()
         }
 
-        val cmd = ArrayList<String>()
-        cmd += File(usr, "bin/clang").path
-        cmd += "--driver-mode=g++"
-        cmd += "--target=aarch64-linux-android24"
-        cmd += "--sysroot=" + Toolchain.root(ctx).path
-        // The Termux sysroot has no libc/libm/libdl stubs; link against the device's own bionic.
-        cmd += "-L/system/lib64"
-        cmd += "-L" + File(usr, "lib").path
-        cmd += "-isystem"
-        cmd += File(usr, "include/c++/v1").path
+        val cmd = compilerBase(usr)
+        if (crashEnabled) {
+            // Include minimal debug line tables and frame pointers for debuggerd where available.
+            cmd += listOf("-g1", "-fno-omit-frame-pointer")
+        }
         cmd += extra
         cmd += flags.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         cmd += src.path
+        if (runtimeObject != null) cmd += runtimeObject.path
         if (sdl) {
             cmd += "-L" + Sdl.libDir(ctx)
             cmd += "-lSDL3"
@@ -69,73 +115,239 @@ class Runner(private val ctx: Context) {
         cmd += "-o"
         cmd += out.path
 
-        emit("$ " + cmd.joinToString(" ") { if (it.startsWith(ctx.filesDir.path)) it.removePrefix(ctx.filesDir.path + "/") else it } + "\n")
+        emit("$ " + cmd.joinToString(" ") {
+            if (it.startsWith(ctx.filesDir.path)) it.removePrefix(ctx.filesDir.path + "/") else it
+        } + "\n")
+
         val t0 = System.currentTimeMillis()
-        val code = exec(cmd, null, 120, src.parentFile, emit)
-        val ms = System.currentTimeMillis() - t0
-        return if (code == 0 && out.isFile) {
+        val result = execute(cmd, null, 120, src.parentFile, emptyMap())
+        val elapsed = System.currentTimeMillis() - t0
+        emit(result.stdout)
+        if (result.stderr.isNotEmpty()) emit(result.stderr)
+        if (result.timedOut) emit("\n[Compiler timeout: quá 120 giây, đã dừng]\n")
+        if (result.manuallyStopped) emit("\n[Đã dừng biên dịch theo yêu cầu]\n")
+        if (result.launchError != null) emit("[Không khởi chạy được clang: ${result.launchError}]\n")
+
+        val diagnostics = parseDiagnostics(result.stdout + "\n" + result.stderr)
+        val binary = if (result.exitCode == 0 && !result.timedOut && out.isFile) {
             out.setExecutable(true, false)
-            emit("[Biên dịch xong, $ms ms]\n")
+            emit("[Biên dịch xong, $elapsed ms]\n")
             out
         } else {
-            emit("[Biên dịch thất bại, mã $code]\n")
+            emit("[Biên dịch thất bại, mã ${result.exitCode ?: "không xác định"}]\n")
             null
+        }
+        return BuildOutcome(binary, result, diagnostics, elapsed, crashEnabled)
+    }
+
+    private fun compilerBase(usr: File): ArrayList<String> {
+        val cmd = ArrayList<String>()
+        cmd += File(usr, "bin/clang").path
+        cmd += "--driver-mode=g++"
+        cmd += "--target=aarch64-linux-android24"
+        cmd += "--sysroot=" + Toolchain.root(ctx).path
+        // The Termux sysroot has no libc/libm/libdl stubs; link against the device's bionic.
+        cmd += "-L/system/lib64"
+        cmd += "-L" + File(usr, "lib").path
+        cmd += "-isystem"
+        cmd += File(usr, "include/c++/v1").path
+        return cmd
+    }
+
+    private fun ensureCrashRuntime(emit: (String) -> Unit): File? {
+        val usr = Toolchain.usr(ctx)
+        val dir = File(ctx.cacheDir, "ccc-crash-runtime").apply { mkdirs() }
+        val source = File(dir, "ccc_crash_runtime.cpp")
+        val objectFile = File(dir, "ccc_crash_runtime.o")
+        val version = File(dir, "runtime-version")
+        try {
+            if (!source.isFile || source.length() == 0L) {
+                ctx.assets.open("ccc_crash_runtime.cpp").use { input ->
+                    source.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            if (version.takeIf { it.isFile }?.readText() != CRASH_RUNTIME_VERSION) {
+                objectFile.delete()
+                version.writeText(CRASH_RUNTIME_VERSION)
+            }
+            if (objectFile.isFile && objectFile.length() > 0L) return objectFile
+
+            emit("[CCC: Chuẩn bị runtime ghi nhận crash...\n")
+            val cmd = compilerBase(usr)
+            cmd += listOf(
+                "-std=c++11",
+                "-O1",
+                "-g1",
+                "-fPIC",
+                "-fno-omit-frame-pointer",
+                "-c",
+                source.path,
+                "-o",
+                objectFile.path,
+            )
+            val result = execute(cmd, null, 60, dir, emptyMap())
+            if (result.exitCode == 0 && objectFile.isFile && objectFile.length() > 0L) {
+                emit("[CCC: Runtime ghi nhận crash đã sẵn sàng]\n")
+                return objectFile
+            }
+            emit("[CCC: Runtime không khả dụng: ${result.stderr.ifBlank { result.stdout }.take(2000)}]\n")
+            objectFile.delete()
+            return null
+        } catch (e: Exception) {
+            emit("[CCC: Không thể chuẩn bị runtime crash: ${e.message}]\n")
+            return null
         }
     }
 
-    fun run(bin: File, stdin: String, timeoutSec: Long, emit: (String) -> Unit) {
+    fun run(bin: File, stdin: String, timeoutSec: Long, emit: (String) -> Unit): RunOutcome {
         emit("--- chạy ---\n")
+        val markerFile = File(
+            ctx.cacheDir,
+            "ccc-run-${System.currentTimeMillis()}-${Thread.currentThread().id}.marker",
+        )
+        markerFile.delete()
         val t0 = System.currentTimeMillis()
-        val code = exec(listOf(bin.path), stdin, timeoutSec, bin.parentFile, emit)
-        val ms = System.currentTimeMillis() - t0
-        emit("\n[Kết thúc, mã $code, $ms ms]\n")
+        val result = execute(
+            listOf(bin.path),
+            stdin,
+            timeoutSec,
+            bin.parentFile,
+            mapOf("CCC_CRASH_FILE" to markerFile.absolutePath),
+        )
+        val elapsed = System.currentTimeMillis() - t0
+        emit(result.stdout)
+        if (result.stderr.isNotEmpty()) emit(result.stderr)
+        val marker = CrashMarker.read(markerFile)
+        markerFile.delete()
+
+        val category = when {
+            marker?.kind == "UNHANDLED_EXCEPTION" -> ErrorCategory.UNHANDLED_EXCEPTION
+            marker?.kind == "TERMINATE" -> ErrorCategory.TERMINATE
+            marker?.kind == "SIGNAL" -> ErrorCategory.NATIVE_CRASH
+            result.timedOut -> ErrorCategory.TIMEOUT
+            result.manuallyStopped -> ErrorCategory.STOPPED
+            result.exitCode != null && result.exitCode != 0 -> ErrorCategory.RUNTIME_ERROR
+            result.launchError != null -> ErrorCategory.RUNTIME_ERROR
+            else -> null
+        }
+
+        when (category) {
+            ErrorCategory.TIMEOUT -> emit("\n[Timeout: chương trình vượt quá giới hạn $timeoutSec giây và đã bị dừng]\n")
+            ErrorCategory.STOPPED -> emit("\n[Đã dừng chương trình theo yêu cầu]\n")
+            ErrorCategory.NATIVE_CRASH -> emit("\n[Native crash: ${signalName(marker?.signal ?: -1)}]\n")
+            ErrorCategory.UNHANDLED_EXCEPTION -> emit("\n[Unhandled C++ exception: ${marker?.detail.orEmpty()}]\n")
+            ErrorCategory.TERMINATE -> emit("\n[std::terminate(): ${marker?.detail.orEmpty()}]\n")
+            ErrorCategory.RUNTIME_ERROR -> emit("\n[Runtime error: mã thoát ${result.exitCode ?: "không xác định"}]\n")
+            else -> Unit
+        }
+        emit("[Kết thúc, mã ${result.exitCode ?: "không xác định"}, $elapsed ms]\n")
+        return RunOutcome(result, marker, category, elapsed)
     }
 
-    private fun exec(
+    private fun execute(
         cmd: List<String>,
         stdin: String?,
         timeoutSec: Long,
         dir: File?,
-        emit: (String) -> Unit,
-    ): Int {
+        extraEnv: Map<String, String>,
+    ): CommandOutcome {
         stopped = false
-        val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+        val pb = ProcessBuilder(cmd).redirectErrorStream(false)
         dir?.let { pb.directory(it) }
-        prepareEnv(pb)
-        val p = try {
+        prepareEnv(pb, extraEnv)
+        val process = try {
             pb.start()
         } catch (e: Exception) {
-            emit("Không chạy được tiến trình: ${e.message}\n")
-            return -1
+            return CommandOutcome(null, "", "", launchError = e.message ?: e.javaClass.simpleName)
         }
-        current = p
+        current = process
 
-        val reader = Thread {
-            try {
-                val r = InputStreamReader(p.inputStream, Charsets.UTF_8)
-                val buf = CharArray(2048)
-                while (true) {
-                    val n = r.read(buf)
-                    if (n < 0) break
-                    emit(String(buf, 0, n))
-                }
-            } catch (_: Exception) {
-            }
-        }
-        reader.start()
+        val stdout = StringBuilder()
+        val stderr = StringBuilder()
+        val outReader = readerThread(process.inputStream, stdout, "ccc-stdout")
+        val errReader = readerThread(process.errorStream, stderr, "ccc-stderr")
+        outReader.start()
+        errReader.start()
 
         try {
-            p.outputStream.use { os -> if (stdin != null) os.write(stdin.toByteArray()) }
+            process.outputStream.use { stream ->
+                if (stdin != null) stream.write(stdin.toByteArray(Charsets.UTF_8))
+            }
         } catch (_: Exception) {
+            // Programs that do not read stdin may close the pipe; execution continues normally.
         }
 
-        val finished = p.waitFor(timeoutSec, TimeUnit.SECONDS)
-        if (!finished) {
-            p.destroyForcibly()
-            emit("\n[Quá thời gian $timeoutSec giây, đã dừng]\n")
+        val finished = try {
+            process.waitFor(timeoutSec.coerceAtLeast(1L), TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
-        reader.join(2000)
+        if (!finished && !stopped) {
+            process.destroyForcibly()
+            try {
+                process.waitFor(2, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        if (stopped && process.isAlive) process.destroyForcibly()
+
+        try { outReader.join(2000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        try { errReader.join(2000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         current = null
-        return if (stopped) -2 else if (finished) p.exitValue() else -3
+
+        val timedOut = !finished && !stopped
+        return CommandOutcome(
+            exitCode = if (process.isAlive) null else runCatching { process.exitValue() }.getOrNull(),
+            stdout = stdout.toString(),
+            stderr = stderr.toString(),
+            timedOut = timedOut,
+            manuallyStopped = stopped,
+        )
+    }
+
+    private fun readerThread(
+        input: java.io.InputStream,
+        target: StringBuilder,
+        name: String,
+    ) = Thread({
+        try {
+            InputStreamReader(input, Charsets.UTF_8).use { reader ->
+                val buffer = CharArray(2048)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    val chunk = String(buffer, 0, count)
+                    synchronized(target) {
+                        if (target.length < MAX_CAPTURE_CHARS) {
+                            val available = MAX_CAPTURE_CHARS - target.length
+                            target.append(chunk.take(available))
+                            if (chunk.length > available) target.append("\n[CCC: captured output truncated]\n")
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }, name).apply { isDaemon = true }
+
+    private fun parseDiagnostics(text: String): List<CompilerDiagnostic> {
+        val pattern = Regex("""^(.+?):(\\d+):(\\d+):\\s+(fatal error|error|warning|note):\\s+(.*)$""")
+        return text.lineSequence().mapNotNull { line ->
+            val match = pattern.find(line.trimEnd()) ?: return@mapNotNull null
+            CompilerDiagnostic(
+                file = match.groupValues[1],
+                line = match.groupValues[2].toIntOrNull() ?: 0,
+                column = match.groupValues[3].toIntOrNull() ?: 0,
+                severity = match.groupValues[4],
+                message = match.groupValues[5],
+            )
+        }.toList()
+    }
+
+    companion object {
+        private const val MAX_CAPTURE_CHARS = 256 * 1024
+        private const val CRASH_RUNTIME_VERSION = "1"
     }
 }
