@@ -33,7 +33,7 @@ Install a CI-built APK, install the toolchain, and test the programs using CCC:
 4. Run `uncaught_exception.cpp`; expect Unhandled C++ Exception and its `what()` text.
 5. Run `segv.cpp`; expect Native Crash / SIGSEGV. This intentionally invalid memory access must only be tested in the isolated user-process execution path.
 6. Run `infinite_loop.cpp`; wait for the configured timeout. Expect Timeout, not Native Crash. Use the Run/Stop menu action for a separate manual-stop check.
-7. Run `sdl_success.cpp`; expect the SDL window to appear and then close normally.
+7. Run `sdl_success.cpp`; expect the SDL window to remain active until the user exits it normally.
 8. Run `sdl_crash.cpp`; expect the main CCC process to remain usable and an SDL native-crash report to appear when Android returns to the IDE.
 9. Run `sdl_success.cpp` again and press Android Back (including predictive Back on Android 13+). It must close normally without recording a crash.
 10. After a standard or SDL crash, compile and run `success.cpp` again and open the report history. CCC must remain responsive; reports must be copyable and individually deletable.
