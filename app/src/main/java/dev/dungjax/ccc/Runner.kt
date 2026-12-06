@@ -78,8 +78,18 @@ class Runner(private val ctx: Context) {
      * compiled separately as C++11, so a user's selected -std flag is not changed.
      */
     fun build(src: File, flags: String, sdl: Boolean, emit: (String) -> Unit): BuildOutcome {
+        stopped = false
         val usr = Toolchain.usr(ctx)
         val runtimeObject = ensureCrashRuntime(emit)
+        if (stopped) {
+            return BuildOutcome(
+                null,
+                CommandOutcome(null, "", "", manuallyStopped = true),
+                emptyList(),
+                0L,
+                false,
+            )
+        }
         val crashEnabled = runtimeObject != null
         if (!crashEnabled) {
             emit("[CCC: Không biên dịch được runtime ghi nhận crash; chương trình vẫn sẽ được biên dịch bình thường.\n")
@@ -122,8 +132,6 @@ class Runner(private val ctx: Context) {
         val t0 = System.currentTimeMillis()
         val result = execute(cmd, null, 120, src.parentFile, emptyMap())
         val elapsed = System.currentTimeMillis() - t0
-        emit(result.stdout)
-        if (result.stderr.isNotEmpty()) emit(result.stderr)
         if (result.timedOut) emit("\n[Compiler timeout: quá 120 giây, đã dừng]\n")
         if (result.manuallyStopped) emit("\n[Đã dừng biên dịch theo yêu cầu]\n")
         if (result.launchError != null) emit("[Không khởi chạy được clang: ${result.launchError}]\n")
@@ -215,8 +223,6 @@ class Runner(private val ctx: Context) {
             mapOf("CCC_CRASH_FILE" to markerFile.absolutePath),
         )
         val elapsed = System.currentTimeMillis() - t0
-        emit(result.stdout)
-        if (result.stderr.isNotEmpty()) emit(result.stderr)
         val marker = CrashMarker.read(markerFile)
         markerFile.delete()
 
@@ -264,8 +270,8 @@ class Runner(private val ctx: Context) {
 
         val stdout = StringBuilder()
         val stderr = StringBuilder()
-        val outReader = readerThread(process.inputStream, stdout, "ccc-stdout")
-        val errReader = readerThread(process.errorStream, stderr, "ccc-stderr")
+        val outReader = readerThread(process.inputStream, stdout, "ccc-stdout", ::emit)
+        val errReader = readerThread(process.errorStream, stderr, "ccc-stderr", ::emit)
         outReader.start()
         errReader.start()
 
@@ -311,6 +317,7 @@ class Runner(private val ctx: Context) {
         input: java.io.InputStream,
         target: StringBuilder,
         name: String,
+        emit: (String) -> Unit,
     ) = Thread({
         try {
             InputStreamReader(input, Charsets.UTF_8).use { reader ->
@@ -319,6 +326,7 @@ class Runner(private val ctx: Context) {
                     val count = reader.read(buffer)
                     if (count < 0) break
                     val chunk = String(buffer, 0, count)
+                    emit(chunk)
                     synchronized(target) {
                         if (target.length < MAX_CAPTURE_CHARS) {
                             val available = MAX_CAPTURE_CHARS - target.length
@@ -333,7 +341,7 @@ class Runner(private val ctx: Context) {
     }, name).apply { isDaemon = true }
 
     private fun parseDiagnostics(text: String): List<CompilerDiagnostic> {
-        val pattern = Regex("""^(.+?):(\\d+):(\\d+):\\s+(fatal error|error|warning|note):\\s+(.*)$""")
+        val pattern = Regex("""^(.+?):(\d+):(\d+):\s+(fatal error|error|warning|note):\s+(.*)$""")
         return text.lineSequence().mapNotNull { line ->
             val match = pattern.find(line.trimEnd()) ?: return@mapNotNull null
             CompilerDiagnostic(
