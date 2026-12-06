@@ -381,7 +381,7 @@ int main(int argc, char* argv[]) {
         val saved = try { errorStore.save(report) } catch (_: Exception) { report }
         runOnUiThread {
             showReport(saved)
-            append("\\n[${saved.category.title}: ${saved.message}]\\n")
+            append("\n[${saved.category.title}: ${saved.message}]\n")
         }
     }
 
@@ -850,7 +850,7 @@ int main(int argc, char* argv[]) {
         val limit = timeout()
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
-            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\\n"
+            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\n"
             return
         }
         output.text = ""
@@ -876,7 +876,7 @@ int main(int argc, char* argv[]) {
                         firstError != null -> "${errors} compile error(s), ${warnings} warning(s). ${firstError.message}"
                         else -> "Clang failed with exit code ${build.command.exitCode ?: "unknown"}."
                     }
-                    val diagnostics = build.diagnostics.joinToString("\\n") {
+                    val diagnostics = build.diagnostics.joinToString("\n") {
                         "${it.file}:${it.line}:${it.column}: ${it.severity}: ${it.message}"
                     }
                     val report = ErrorReportStore.newReport(
@@ -886,14 +886,14 @@ int main(int argc, char* argv[]) {
                         stage = "compile",
                         message = message,
                         exitCode = build.command.exitCode,
-                        logs = build.command.logs() + "\\n=== parsed diagnostics ===\\n" + diagnostics,
+                        logs = build.command.logs() + "\n=== parsed diagnostics ===\n" + diagnostics,
                     )
                     saveAndShowReport(report)
                 } else {
                     val warningCount = build.diagnostics.count { it.severity == "warning" }
-                    if (warningCount > 0) append("[Clang: $warningCount warning(s); xem output đầy đủ ở trên]\\n")
+                    if (warningCount > 0) append("[Clang: $warningCount warning(s); xem output đầy đủ ở trên]\n")
                     if (sdl) {
-                        append("[Đang mở SDL3 trong tiến trình riêng :sdl. Thoát bằng Back; SDL_Log xem bằng logcat.]\\n")
+                        append("[Đang mở SDL3 trong tiến trình riêng :sdl. Thoát bằng Back; SDL_Log xem bằng logcat.]\n")
                         val marker = File(cacheDir, "ccc-sdl-${System.currentTimeMillis()}-${Thread.currentThread().id}.marker")
                         marker.delete()
                         runOnUiThread { launchSdl(bin, marker, build.crashRuntimeEnabled, build.command.logs()) }
@@ -917,7 +917,7 @@ int main(int argc, char* argv[]) {
                                 message = message,
                                 exitCode = run.command.exitCode,
                                 signal = run.marker?.signal,
-                                logs = build.command.logs() + "\\n=== program output ===\\n" + run.command.logs(),
+                                logs = build.command.logs() + "\n=== program output ===\n" + run.command.logs(),
                             )
                             saveAndShowReport(report)
                         }
@@ -933,7 +933,7 @@ int main(int argc, char* argv[]) {
                     stackTrace = App.stackTrace(e),
                 )
                 saveAndShowReport(report)
-                append("Lỗi: ${e.message}\\n")
+                append("Lỗi: ${e.message}\n")
             } finally {
                 busy = false
             }
@@ -989,7 +989,7 @@ int main(int argc, char* argv[]) {
                 message = message,
                 signal = marker.signal,
                 logs = pending.buildLogs +
-                    "\\nCrash marker: ${marker.kind} ${marker.detail}\\n" +
+                    "\nCrash marker: ${marker.kind} ${marker.detail}\n" +
                     "SDL_Log is written to Android logcat; stock Android may restrict CCC from reading it.",
             ))
         } else {
@@ -1002,12 +1002,12 @@ int main(int argc, char* argv[]) {
                     stage = "SDL :sdl process",
                     message = "The SDL Activity returned without a normal result and no native crash marker was available.",
                     logs = pending.buildLogs +
-                        "\\nNo native marker was captured. The crash runtime was " +
+                        "\nNo native marker was captured. The crash runtime was " +
                         (if (pending.crashRuntimeEnabled) "linked, but the marker may have been unavailable." else "not available for this build.") +
-                        "\\nSDL_Log is written to Android logcat and may not be readable by CCC.",
+                        "\nSDL_Log is written to Android logcat and may not be readable by CCC.",
                 ))
             } else {
-                append(if (reason == "back") "[SDL3 đã đóng bằng Back.]\\n" else "[SDL3 kết thúc bình thường.]\\n")
+                append(if (reason == "back") "[SDL3 đã đóng bằng Back.]\n" else "[SDL3 kết thúc bình thường.]\n")
             }
         }
     }
