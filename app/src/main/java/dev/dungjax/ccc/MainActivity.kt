@@ -203,7 +203,12 @@ int main(int argc, char* argv[]) {
                 }
             })
         }
-        root.addView(editor, LinearLayout.LayoutParams(-1, 0, 3f))
+        val editorScroll = AcceleratedScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Highlighter.BG)
+            addView(editor, ViewGroup.LayoutParams(-1, -2))
+        }
+        root.addView(editorScroll, LinearLayout.LayoutParams(-1, 0, 3f))
 
         root.addView(symbolBar(), LinearLayout.LayoutParams(-1, -2))
 
@@ -228,7 +233,7 @@ int main(int argc, char* argv[]) {
             setTextIsSelectable(true)
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
-        outScroll = ScrollView(this).apply {
+        outScroll = AcceleratedScrollView(this).apply {
             setBackgroundColor(0xFF111111.toInt())
             addView(output, ViewGroup.LayoutParams(-1, -2))
         }
@@ -528,5 +533,23 @@ int main(int argc, char* argv[]) {
     override fun onPause() {
         super.onPause()
         if (dirty) save()
+    }
+
+    /**
+     * Gives touch flings more travel without changing the 1:1 movement while the finger is down.
+     * A 1.4x velocity boost is roughly 2x the fling distance.
+     */
+    private class AcceleratedScrollView(context: android.content.Context) : ScrollView(context) {
+        override fun fling(velocityY: Int) {
+            val boostedVelocity = (velocityY.toDouble() * FLING_BOOST)
+                .toInt()
+                .coerceIn(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY)
+            super.fling(boostedVelocity)
+        }
+
+        companion object {
+            private const val FLING_BOOST = 1.4
+            private const val MAX_FLING_VELOCITY = 18_000
+        }
     }
 }
