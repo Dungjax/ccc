@@ -3,14 +3,17 @@ package dev.dungjax.ccc
 import android.os.Build
 import android.view.KeyEvent
 import android.os.Bundle
+import android.content.Intent
+import android.system.Os
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import org.libsdl.app.SDLActivity
 
 /**
- * Hosts a user program compiled by the IDE as a shared library.
- * Runs in its own process (":sdl") so a crash or exit never takes the IDE down.
- * Extras: "lib" = absolute path of the compiled .so, "cxx" = libc++_shared.so from the toolchain.
+ * Hosts a user program compiled as a shared library.
+ *
+ * IMPORTANT: this Activity remains in the dedicated ":sdl" process. The IDE process
+ * observes its Activity result and the native runtime's shared crash-marker file.
  */
 class SDLAppActivity : SDLActivity() {
 
@@ -34,6 +37,7 @@ class SDLAppActivity : SDLActivity() {
     private fun exitSdl() {
         if (exitRequested) return
         exitRequested = true
+        setResult(RESULT_OK, Intent().putExtra("ccc_sdl_exit", "back"))
         finish()
     }
 
@@ -58,8 +62,17 @@ class SDLAppActivity : SDLActivity() {
     override fun getMainSharedObject(): String = intent.getStringExtra("lib") ?: ""
 
     override fun loadLibraries() {
-        // The user's .so depends on libc++_shared.so, which the APK does not ship.
-        // Loading the toolchain's copy first satisfies that dependency by soname.
+        // The user's shared library registers its native handlers in a constructor.
+        // Set the marker path before SDL loads that library.
+        intent.getStringExtra("crashMarker")?.let { path ->
+            try {
+                Os.setenv("CCC_CRASH_FILE", path, true)
+            } catch (_: Exception) {
+                // Marker reporting is best-effort; the :sdl process remains isolated.
+            }
+        }
+
+        // Load libc++ before the user's .so, which depends on libc++_shared.so.
         intent.getStringExtra("cxx")?.let {
             try {
                 System.load(it)
@@ -70,12 +83,17 @@ class SDLAppActivity : SDLActivity() {
     }
 
     override fun onDestroy() {
+        // A normal SDL main return is different from a process death caused by a
+        // fatal signal. Back is identified separately above. A crash skips onDestroy.
+        if (!exitRequested) {
+            setResult(RESULT_OK, Intent().putExtra("ccc_sdl_exit", "normal"))
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
             backCallback = null
         }
         super.onDestroy()
-        // Fresh process for every run (the compiled library may have changed).
+        // Preserve the existing fresh-process-per-run behavior.
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 }
