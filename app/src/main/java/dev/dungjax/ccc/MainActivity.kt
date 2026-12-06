@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -33,6 +35,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
 
     private lateinit var editor: EditText
+    private lateinit var lineNumbers: LineNumberView
     private lateinit var output: TextView
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
@@ -200,17 +203,31 @@ int main(int argc, char* argv[]) {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     dirty = true
+                    if (::lineNumbers.isInitialized) lineNumbers.updateLineCount(s)
                     uiHandler.removeCallbacks(highlightTask)
                     uiHandler.postDelayed(highlightTask, 200)
                 }
             })
         }
+        lineNumbers = LineNumberView(this, editor)
         val editorScroll = AcceleratedScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Highlighter.BG)
+            onScrollChangedCallback = { lineNumbers.invalidate() }
             addView(editor, ViewGroup.LayoutParams(-1, -2))
         }
-        root.addView(editorScroll, LinearLayout.LayoutParams(-1, 0, 3f))
+        lineNumbers.scrollView = editorScroll
+        editor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            lineNumbers.invalidate()
+        }
+
+        val editorRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Highlighter.BG)
+            addView(lineNumbers, LinearLayout.LayoutParams(-2, -1))
+            addView(editorScroll, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        root.addView(editorRow, LinearLayout.LayoutParams(-1, 0, 3f))
 
         root.addView(symbolBar(), LinearLayout.LayoutParams(-1, -2))
 
@@ -752,7 +769,89 @@ int main(int argc, char* argv[]) {
      * Gives touch flings more travel without changing the 1:1 movement while the finger is down.
      * A 1.4x velocity boost is roughly 2x the fling distance.
      */
+    private class LineNumberView(
+        context: android.content.Context,
+        private val editor: EditText,
+    ) : View(context) {
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF858585.toInt()
+            textAlign = Paint.Align.RIGHT
+            textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics,
+            )
+            typeface = Typeface.MONOSPACE
+        }
+        private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF333333.toInt()
+            strokeWidth = dp(1).toFloat()
+        }
+        private var lineCount = 1
+        private var gutterWidth = dp(36)
+        var scrollView: ScrollView? = null
+
+        private fun dp(value: Int): Int = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics,
+        ).toInt()
+
+        fun updateLineCount(text: CharSequence?) {
+            val count = 1 + (text?.count { it == '\\n' } ?: 0)
+            if (count != lineCount) {
+                lineCount = count
+                val wantedWidth = (textPaint.measureText(count.toString()).toInt() + dp(18))
+                    .coerceAtLeast(dp(36))
+                if (wantedWidth != gutterWidth) {
+                    gutterWidth = wantedWidth
+                    requestLayout()
+                }
+            }
+            invalidate()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(gutterWidth, resolveSize(0, heightMeasureSpec))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val layout = editor.layout ?: return
+            val text = editor.text
+            val maxLine = 1 + text.count { it == '\\n' }
+            val scrollY = scrollView?.scrollY ?: 0
+            var lineStart = 0
+
+            for (lineIndex in 0 until maxLine) {
+                val visualLine = layout.getLineForOffset(lineStart.coerceAtMost(text.length))
+                val baseline = editor.totalPaddingTop + layout.getLineBaseline(visualLine) - scrollY
+                if (baseline >= -textPaint.textSize && baseline <= height + textPaint.textSize) {
+                    canvas.drawText(
+                        (lineIndex + 1).toString(),
+                        width - dp(7).toFloat(),
+                        baseline.toFloat(),
+                        textPaint,
+                    )
+                }
+                if (lineIndex < maxLine - 1) {
+                    val newline = text.indexOf('\\n', lineStart)
+                    lineStart = if (newline >= 0) newline + 1 else text.length
+                }
+            }
+
+            canvas.drawLine(
+                width - dp(1).toFloat(), 0f,
+                width - dp(1).toFloat(), height.toFloat(),
+                dividerPaint,
+            )
+        }
+    }
+
     private class AcceleratedScrollView(context: android.content.Context) : ScrollView(context) {
+        var onScrollChangedCallback: (() -> Unit)? = null
+
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            onScrollChangedCallback?.invoke()
+        }
+
         override fun fling(velocityY: Int) {
             val boostedVelocity = (velocityY.toDouble() * FLING_BOOST)
                 .toInt()
