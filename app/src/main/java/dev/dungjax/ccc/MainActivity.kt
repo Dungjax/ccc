@@ -20,6 +20,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -59,6 +60,7 @@ class MainActivity : Activity() {
         const val ID_SETTINGS = 7
         const val ID_CLEAR = 8
         const val ID_SDL_SAMPLE = 9
+        const val ID_FIND_REPLACE = 10
         const val MAX_OUTPUT = 200_000
 
         const val TEMPLATE = """#include <iostream>
@@ -312,10 +314,11 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_FILES, 2, "Tệp đã lưu")
         menu.add(0, ID_OPEN, 3, "Mở từ thiết bị")
         menu.add(0, ID_EXPORT, 4, "Xuất ra thiết bị")
-        menu.add(0, ID_TOOLCHAIN, 5, "Cài toolchain")
-        menu.add(0, ID_SETTINGS, 6, "Cài đặt biên dịch")
-        menu.add(0, ID_SDL_SAMPLE, 7, "Mẫu SDL3 (đồ họa)")
-        menu.add(0, ID_CLEAR, 8, "Xóa output")
+        menu.add(0, ID_FIND_REPLACE, 5, "Tìm & thay thế")
+        menu.add(0, ID_TOOLCHAIN, 6, "Cài toolchain")
+        menu.add(0, ID_SETTINGS, 7, "Cài đặt biên dịch")
+        menu.add(0, ID_SDL_SAMPLE, 8, "Mẫu SDL3 (đồ họa)")
+        menu.add(0, ID_CLEAR, 9, "Xóa output")
         return true
     }
 
@@ -339,6 +342,7 @@ int main(int argc, char* argv[]) {
                 },
                 REQ_EXPORT,
             )
+            ID_FIND_REPLACE -> showFindReplace()
             ID_TOOLCHAIN -> installToolchain()
             ID_SETTINGS -> showSettings()
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
@@ -387,6 +391,221 @@ int main(int argc, char* argv[]) {
             .setPositiveButton("Tạo") { _, _ -> load(safeName(input.text.toString()), TEMPLATE) }
             .setNegativeButton("Hủy", null)
             .show()
+    }
+
+    private fun showFindReplace() {
+        val selectionStart = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+        val selectionEnd = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+        val selectedText = if (selectionEnd > selectionStart) {
+            editor.text.subSequence(selectionStart, selectionEnd).toString()
+        } else {
+            ""
+        }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+
+        val findInput = EditText(this).apply {
+            hint = "Nội dung cần tìm"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            if (selectedText.isNotBlank() && !selectedText.contains("\n")) {
+                setText(selectedText)
+                setSelection(text.length)
+            }
+        }
+        val replaceInput = EditText(this).apply {
+            hint = "Thay bằng"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val caseSensitive = CheckBox(this).apply {
+            text = "Phân biệt chữ hoa / chữ thường"
+            isChecked = false
+        }
+        val status = TextView(this).apply {
+            text = "Nhập nội dung cần tìm"
+            setTextColor(0xFF9CDCFE.toInt())
+            textSize = 13f
+            setPadding(0, dp(4), 0, dp(8))
+        }
+
+        panel.addView(findInput, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(replaceInput, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(caseSensitive, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(status, LinearLayout.LayoutParams(-1, -2))
+
+        fun buttonRow(vararg actions: Pair<String, () -> Unit>): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                for ((label, action) in actions) {
+                    addView(
+                        Button(this@MainActivity).apply {
+                            text = label
+                            transformationMethod = null
+                            setOnClickListener { action() }
+                        },
+                        LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            marginEnd = dp(4)
+                        },
+                    )
+                }
+            }
+        }
+
+        lateinit var dialog: AlertDialog
+        fun query() = findInput.text.toString()
+        fun ignoreCase() = !caseSensitive.isChecked
+
+        fun findNext(): Boolean {
+            val needle = query()
+            if (needle.isEmpty()) {
+                status.text = "Hãy nhập nội dung cần tìm"
+                return false
+            }
+            val content = editor.text.toString()
+            val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val b = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val selectionIsMatch = b > a && content.regionMatches(
+                a, needle, 0, needle.length, ignoreCase(),
+            )
+            val from = if (selectionIsMatch) b else editor.selectionEnd.coerceAtLeast(0)
+            var index = content.indexOf(needle, from.coerceAtMost(content.length), ignoreCase())
+            val wrapped = index < 0
+            if (wrapped) index = content.indexOf(needle, 0, ignoreCase())
+            if (index < 0) {
+                status.text = "Không tìm thấy “$needle”"
+                return false
+            }
+            editor.requestFocus()
+            editor.setSelection(index, index + needle.length)
+            val total = countMatches(content, needle, ignoreCase())
+            status.text = "Kết quả ${countMatches(content.substring(0, index + needle.length), needle, ignoreCase())}/$total" +
+                if (wrapped) " · Đã quay về đầu" else ""
+            return true
+        }
+
+        fun findPrevious(): Boolean {
+            val needle = query()
+            if (needle.isEmpty()) {
+                status.text = "Hãy nhập nội dung cần tìm"
+                return false
+            }
+            val content = editor.text.toString()
+            val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val b = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val selectionIsMatch = b > a && content.regionMatches(
+                a, needle, 0, needle.length, ignoreCase(),
+            )
+            val from = if (selectionIsMatch) a - 1 else a - 1
+            var index = content.lastIndexOf(needle, from, ignoreCase())
+            val wrapped = index < 0
+            if (wrapped) index = content.lastIndexOf(needle, content.length - needle.length, ignoreCase())
+            if (index < 0) {
+                status.text = "Không tìm thấy “$needle”"
+                return false
+            }
+            editor.requestFocus()
+            editor.setSelection(index, index + needle.length)
+            val total = countMatches(content, needle, ignoreCase())
+            val before = content.substring(0, index)
+            val position = countMatches(before, needle, ignoreCase()) + 1
+            status.text = "Kết quả $position/$total" + if (wrapped) " · Đã quay về cuối" else ""
+            return true
+        }
+
+        fun replaceCurrent() {
+            val needle = query()
+            if (needle.isEmpty()) {
+                status.text = "Hãy nhập nội dung cần tìm"
+                return
+            }
+            val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val b = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+            val content = editor.text.toString()
+            val selectedIsMatch = b > a && content.regionMatches(
+                a, needle, 0, needle.length, ignoreCase(),
+            )
+            if (!selectedIsMatch) {
+                if (findNext()) status.text = "Đã chọn kết quả. Nhấn “Thay thế” lần nữa để thay."
+                return
+            }
+
+            val replacement = replaceInput.text.toString()
+            editor.text.replace(a, b, replacement)
+            val cursor = (a + replacement.length).coerceIn(0, editor.text.length)
+            editor.setSelection(cursor)
+            val remaining = countMatches(editor.text.toString(), needle, ignoreCase())
+            status.text = "Đã thay thế 1 kết quả · Còn $remaining kết quả"
+            if (remaining > 0) findNext()
+        }
+
+        fun replaceAll() {
+            val needle = query()
+            if (needle.isEmpty()) {
+                status.text = "Hãy nhập nội dung cần tìm"
+                return
+            }
+            val content = editor.text.toString()
+            val positions = mutableListOf<Int>()
+            var at = content.indexOf(needle, 0, ignoreCase())
+            while (at >= 0) {
+                positions.add(at)
+                at = content.indexOf(needle, at + needle.length, ignoreCase())
+            }
+            if (positions.isEmpty()) {
+                status.text = "Không tìm thấy “$needle”"
+                return
+            }
+
+            val replacement = replaceInput.text.toString()
+            val oldCursor = editor.selectionStart.coerceAtLeast(0)
+            val shiftBeforeCursor = positions
+                .filter { it < oldCursor }
+                .sumOf { replacement.length - needle.length }
+            val editable = editor.text
+            for (position in positions.asReversed()) {
+                editable.replace(position, position + needle.length, replacement)
+            }
+            editor.setSelection((oldCursor + shiftBeforeCursor).coerceIn(0, editable.length))
+            status.text = "Đã thay thế tất cả: ${positions.size} kết quả"
+        }
+
+        panel.addView(
+            buttonRow(
+                "Tìm trước" to { findPrevious() },
+                "Tìm tiếp" to { findNext() },
+            ),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+        panel.addView(
+            buttonRow(
+                "Thay thế" to { replaceCurrent() },
+                "Thay tất cả" to { replaceAll() },
+            ),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Tìm & thay thế")
+            .setView(panel)
+            .setNegativeButton("Đóng", null)
+            .create()
+        dialog.show()
+        findInput.requestFocus()
+    }
+
+    private fun countMatches(text: String, needle: String, ignoreCase: Boolean): Int {
+        if (needle.isEmpty()) return 0
+        var count = 0
+        var at = text.indexOf(needle, 0, ignoreCase)
+        while (at >= 0) {
+            count++
+            at = text.indexOf(needle, at + needle.length, ignoreCase)
+        }
+        return count
     }
 
     private fun showFiles() {
