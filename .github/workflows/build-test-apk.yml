@@ -31,6 +31,15 @@ jobs:
       - name: Test native crash-reporting runtime (host isolation)
         run: bash scripts/test_crash_runtime.sh
 
+      - name: Compile crash runtime for Android arm64
+        shell: bash
+        run: |
+          NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TOOLCHAIN/clang++" --target=aarch64-linux-android26 -std=c++11 -O1 -fPIC \
+            -fno-omit-frame-pointer -c app/src/main/assets/ccc_crash_runtime.cpp \
+            -o "$RUNNER_TEMP/ccc_crash_runtime.o"
+
       - name: Fetch and build SDL3
         run: bash scripts/fetch_sdl3.sh
 
