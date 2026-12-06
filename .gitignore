@@ -6,3 +6,7 @@ local.properties
 *.apk
 toolchain-work/
 toolchain-aarch64.zip
+.sdl-src/
+app/src/main/jniLibs/
+app/src/main/assets/sdl-include/
+app/src/main/java/org/libsdl/

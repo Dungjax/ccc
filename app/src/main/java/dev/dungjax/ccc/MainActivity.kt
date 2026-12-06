@@ -58,6 +58,7 @@ class MainActivity : Activity() {
         const val ID_TOOLCHAIN = 6
         const val ID_SETTINGS = 7
         const val ID_CLEAR = 8
+        const val ID_SDL_SAMPLE = 9
         const val MAX_OUTPUT = 200_000
 
         const val TEMPLATE = """#include <iostream>
@@ -69,6 +70,52 @@ int main() {
     for (const auto& n : names) {
         std::cout << "Xin chào, " << n << "!" << std::endl;
     }
+    return 0;
+}
+"""
+        const val SDL_TEMPLATE = """#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+// Chạm/kéo trên màn hình để di chuyển hình vuông. Log: SDL_Log (xem bằng logcat).
+int main(int argc, char* argv[]) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        SDL_Log("SDL_Init lỗi: %s", SDL_GetError());
+        return 1;
+    }
+
+    SDL_Window* window = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    if (!SDL_CreateWindowAndRenderer("CCC SDL3", 0, 0, SDL_WINDOW_FULLSCREEN, &window, &renderer)) {
+        SDL_Log("Tạo cửa sổ lỗi: %s", SDL_GetError());
+        return 1;
+    }
+
+    float x = 200.0f, y = 200.0f;
+    Uint8 hue = 0;
+    bool running = true;
+
+    while (running) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_QUIT) running = false;
+            if (e.type == SDL_EVENT_MOUSE_MOTION) { x = e.motion.x; y = e.motion.y; }
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { x = e.button.x; y = e.button.y; hue += 40; }
+        }
+
+        SDL_SetRenderDrawColor(renderer, 20, 24, 36, 255);
+        SDL_RenderClear(renderer);
+
+        SDL_FRect box = { x - 60.0f, y - 60.0f, 120.0f, 120.0f };
+        SDL_SetRenderDrawColor(renderer, 80 + hue / 2, 160, 255 - hue / 2, 255);
+        SDL_RenderFillRect(renderer, &box);
+
+        SDL_RenderPresent(renderer);
+        SDL_Delay(16);
+    }
+
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
     return 0;
 }
 """
@@ -262,7 +309,8 @@ int main() {
         menu.add(0, ID_EXPORT, 4, "Xuất ra thiết bị")
         menu.add(0, ID_TOOLCHAIN, 5, "Cài toolchain")
         menu.add(0, ID_SETTINGS, 6, "Cài đặt biên dịch")
-        menu.add(0, ID_CLEAR, 7, "Xóa output")
+        menu.add(0, ID_SDL_SAMPLE, 7, "Mẫu SDL3 (đồ họa)")
+        menu.add(0, ID_CLEAR, 8, "Xóa output")
         return true
     }
 
@@ -288,6 +336,7 @@ int main() {
             )
             ID_TOOLCHAIN -> installToolchain()
             ID_SETTINGS -> showSettings()
+            ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
             ID_CLEAR -> output.text = ""
             else -> return super.onOptionsItemSelected(item)
         }
@@ -442,18 +491,38 @@ int main() {
         val stdin = stdinBox.text.toString()
         val flags = flags()
         val limit = timeout()
+        val sdl = Sdl.isSdlSource(editor.text.toString())
+        if (sdl && !Sdl.hasLib(this)) {
+            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\n"
+            return
+        }
         output.text = ""
         busy = true
         thread {
             try {
-                val bin = runner.build(src, flags) { append(it) }
-                if (bin != null) runner.run(bin, stdin, limit) { append(it) }
+                val bin = runner.build(src, flags, sdl) { append(it) }
+                if (bin != null) {
+                    if (sdl) {
+                        append("[Đang mở cửa sổ SDL3... Thoát bằng nút Back. SDL_Log xem bằng logcat]\n")
+                        runOnUiThread { launchSdl(bin) }
+                    } else {
+                        runner.run(bin, stdin, limit) { append(it) }
+                    }
+                }
             } catch (e: Exception) {
                 append("Lỗi: ${e.message}\n")
             } finally {
                 busy = false
             }
         }
+    }
+
+    private fun launchSdl(lib: File) {
+        startActivity(
+            Intent(this, SDLAppActivity::class.java)
+                .putExtra("lib", lib.path)
+                .putExtra("cxx", File(Toolchain.usr(this), "lib/libc++_shared.so").path),
+        )
     }
 
     override fun onPause() {

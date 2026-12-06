@@ -28,12 +28,26 @@ class Runner(private val ctx: Context) {
         current?.destroyForcibly()
     }
 
-    /** Returns the output binary, or null if compilation failed. */
-    fun build(src: File, flags: String, emit: (String) -> Unit): File? {
+    /**
+     * Compiles [src]. Normal mode builds an executable; [sdl] mode builds a shared library
+     * linked against libSDL3.so, to be hosted by SDLAppActivity.
+     * Returns the output file, or null if compilation failed.
+     */
+    fun build(src: File, flags: String, sdl: Boolean, emit: (String) -> Unit): File? {
         val usr = Toolchain.usr(ctx)
-        val outDir = File(ctx.filesDir, "build").apply { mkdirs() }
-        val out = File(outDir, src.nameWithoutExtension.ifEmpty { "a" } + ".out")
-        out.delete()
+        val extra = ArrayList<String>()
+        val out: File
+        if (sdl) {
+            Sdl.ensureHeaders(ctx)
+            val outDir = File(ctx.filesDir, "sdl").apply { mkdirs() }
+            outDir.listFiles()?.forEach { it.delete() }
+            out = File(outDir, "libapp" + System.currentTimeMillis() + ".so")
+            extra += listOf("-shared", "-fPIC", "-isystem", Sdl.includeDir(ctx).path)
+        } else {
+            val outDir = File(ctx.filesDir, "build").apply { mkdirs() }
+            out = File(outDir, src.nameWithoutExtension.ifEmpty { "a" } + ".out")
+            out.delete()
+        }
 
         val cmd = ArrayList<String>()
         cmd += File(usr, "bin/clang").path
@@ -45,8 +59,13 @@ class Runner(private val ctx: Context) {
         cmd += "-L" + File(usr, "lib").path
         cmd += "-isystem"
         cmd += File(usr, "include/c++/v1").path
+        cmd += extra
         cmd += flags.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         cmd += src.path
+        if (sdl) {
+            cmd += "-L" + Sdl.libDir(ctx)
+            cmd += "-lSDL3"
+        }
         cmd += "-o"
         cmd += out.path
 

@@ -15,7 +15,8 @@ android {
         // programs it builds (same approach as Termux). Not Play Store eligible.
         targetSdk = 28
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     compileOptions {
@@ -24,6 +25,11 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    packaging {
+        // Extract .so files to nativeLibraryDir so the IDE can link user code against libSDL3.so.
+        jniLibs { useLegacyPackaging = true }
     }
 
     lint {

@@ -14,6 +14,11 @@
 2. Workflow **Build APK** tự chạy mỗi lần push; tải `ccc-ide.apk` ở Release `apk-latest`, cài lên máy.
 3. Mở app → menu ⋮ → **Cài toolchain** (tải một lần, vài trăm MB) → bấm **▶ Chạy**.
 
+## SDL3 (đồ họa)
+Chương trình có `#include <SDL3/SDL.h>` được IDE tự nhận diện: biên dịch thành thư viện `.so` liên kết với
+`libSDL3.so` rồi mở trong một cửa sổ SDL (tiến trình riêng, thoát bằng nút Back). Menu ⋮ → **Mẫu SDL3** có chương trình mẫu.
+`SDL_Log` ghi vào logcat. CI chạy `scripts/fetch_sdl3.sh` để build SDL3 (zlib license) bằng Android NDK.
+
 ## Cấu trúc
 - `app/` – ứng dụng Android (Kotlin, không phụ thuộc thư viện ngoài)
 - `scripts/build_toolchain.py` – tạo gói clang `toolchain-aarch64.zip`

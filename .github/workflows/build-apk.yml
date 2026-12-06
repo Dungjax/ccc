@@ -21,6 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Fetch and build SDL3
+        run: bash scripts/fetch_sdl3.sh
       - name: Assemble debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Rename APK
