@@ -79,6 +79,9 @@ class MainActivity : Activity() {
         const val ID_FIND_REPLACE = 10
         const val ID_REPORTS = 11
         const val REQ_SDL = 3
+        const val PENDING_SDL_PROGRAM = "pending_sdl_program"
+        const val PENDING_SDL_MARKER = "pending_sdl_marker"
+        const val PENDING_SDL_INSTRUMENTED = "pending_sdl_instrumented"
         const val MAX_OUTPUT = 200_000
 
         const val TEMPLATE = """#include <iostream>
@@ -942,6 +945,13 @@ int main(int argc, char* argv[]) {
 
     private fun launchSdl(lib: File, marker: File, crashRuntimeEnabled: Boolean, buildLogs: String) {
         pendingSdl = PendingSdl(currentName, marker, crashRuntimeEnabled, buildLogs)
+        // Keep the result correlation outside the Activity instance so Android can
+        // recreate MainActivity while the isolated :sdl process is still running.
+        prefs.edit()
+            .putString(PENDING_SDL_PROGRAM, currentName)
+            .putString(PENDING_SDL_MARKER, marker.absolutePath)
+            .putBoolean(PENDING_SDL_INSTRUMENTED, crashRuntimeEnabled)
+            .apply()
         try {
             startActivityForResult(
                 Intent(this, SDLAppActivity::class.java)
@@ -952,6 +962,7 @@ int main(int argc, char* argv[]) {
             )
         } catch (e: Exception) {
             pendingSdl = null
+            clearPendingSdl()
             val report = ErrorReportStore.newReport(
                 context = this,
                 category = ErrorCategory.RUNTIME_ERROR,
@@ -964,9 +975,29 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    private fun restorePendingSdl(): PendingSdl? {
+        val program = prefs.getString(PENDING_SDL_PROGRAM, null) ?: return null
+        val markerPath = prefs.getString(PENDING_SDL_MARKER, null) ?: return null
+        return PendingSdl(
+            program = program,
+            markerFile = File(markerPath),
+            crashRuntimeEnabled = prefs.getBoolean(PENDING_SDL_INSTRUMENTED, false),
+            buildLogs = "",
+        )
+    }
+
+    private fun clearPendingSdl() {
+        prefs.edit()
+            .remove(PENDING_SDL_PROGRAM)
+            .remove(PENDING_SDL_MARKER)
+            .remove(PENDING_SDL_INSTRUMENTED)
+            .apply()
+    }
+
     private fun finishSdlRun(resultCode: Int, data: Intent?) {
-        val pending = pendingSdl ?: return
+        val pending = pendingSdl ?: restorePendingSdl() ?: return
         pendingSdl = null
+        clearPendingSdl()
         val marker = CrashMarker.read(pending.markerFile)
         pending.markerFile.delete()
         if (marker != null) {
