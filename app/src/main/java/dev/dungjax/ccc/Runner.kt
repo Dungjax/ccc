@@ -38,7 +38,7 @@ class Runner(private val ctx: Context) {
         val extra = ArrayList<String>()
         val out: File
         if (sdl) {
-            Sdl.ensureHeaders(ctx)
+            emit(Sdl.ensureHeaders(ctx))
             val outDir = File(ctx.filesDir, "sdl").apply { mkdirs() }
             outDir.listFiles()?.forEach { it.delete() }
             out = File(outDir, "libapp" + System.currentTimeMillis() + ".so")

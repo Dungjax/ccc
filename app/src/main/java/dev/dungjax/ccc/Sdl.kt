@@ -16,26 +16,33 @@ object Sdl {
 
     fun hasLib(ctx: Context) = File(libDir(ctx), "libSDL3.so").isFile
 
-    /** Copies the SDL3 headers from the APK assets into app storage (once per APK update). */
-    fun ensureHeaders(ctx: Context) {
-        val stamp = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime.toString()
+    /**
+     * Copies the SDL3 headers from the APK assets into app storage. Done on every SDL build
+     * (a few hundred KB) so a stale or partial copy can never be used. Verifies each file and
+     * returns a one-line summary for the build log.
+     */
+    fun ensureHeaders(ctx: Context): String {
         val dir = includeDir(ctx)
-        val marker = File(dir, ".stamp")
-        if (marker.isFile && marker.readText() == stamp) return
         dir.deleteRecursively()
         dir.mkdirs()
-        copyAssets(ctx, "sdl-include", dir)
-        marker.writeText(stamp)
+        val bad = ArrayList<String>()
+        copyAssets(ctx, "sdl-include", dir, bad)
+        val headers = File(dir, "SDL3").listFiles()?.filter { it.name.endsWith(".h") } ?: emptyList()
+        fun size(n: String) = File(dir, "SDL3/$n").length()
+        val ver = File(dir, "VERSION").takeIf { it.isFile }?.readText()?.trim() ?: "?"
+        return "[SDL3 $ver: ${headers.size} header, render=${size("SDL_render.h")}B log=${size("SDL_log.h")}B " +
+            "timer=${size("SDL_timer.h")}B" + (if (bad.isEmpty()) "" else ", LỖI: " + bad.joinToString()) + "]\n"
     }
 
-    private fun copyAssets(ctx: Context, path: String, dest: File) {
+    private fun copyAssets(ctx: Context, path: String, dest: File, bad: MutableList<String>) {
         val children = ctx.assets.list(path) ?: emptyArray()
         if (children.isEmpty()) {
             dest.parentFile?.mkdirs()
-            ctx.assets.open(path).use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            val n = ctx.assets.open(path).use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+            if (n <= 0L || dest.length() != n) bad += path
         } else {
             dest.mkdirs()
-            for (n in children) copyAssets(ctx, "$path/$n", File(dest, n))
+            for (n in children) copyAssets(ctx, "$path/$n", File(dest, n), bad)
         }
     }
 }
