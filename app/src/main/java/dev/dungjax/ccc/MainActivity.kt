@@ -3,6 +3,8 @@ package dev.dungjax.ccc
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -40,7 +42,18 @@ class MainActivity : Activity() {
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
     private lateinit var fileLabel: TextView
+    private lateinit var reportActions: LinearLayout
+    private lateinit var reportStatus: TextView
     private lateinit var prefs: SharedPreferences
+    private lateinit var errorStore: ErrorReportStore
+    private var latestReport: ErrorReport? = null
+    private data class PendingSdl(
+        val program: String,
+        val markerFile: File,
+        val crashRuntimeEnabled: Boolean,
+        val buildLogs: String,
+    )
+    private var pendingSdl: PendingSdl? = null
     private val runner by lazy { Runner(this) }
     private val uiHandler = Handler(Looper.getMainLooper())
     private val highlightTask = Runnable { Highlighter.apply(editor.text) }
@@ -64,6 +77,8 @@ class MainActivity : Activity() {
         const val ID_CLEAR = 8
         const val ID_SDL_SAMPLE = 9
         const val ID_FIND_REPLACE = 10
+        const val ID_REPORTS = 11
+        const val REQ_SDL = 3
         const val MAX_OUTPUT = 200_000
 
         const val TEMPLATE = """#include <iostream>
@@ -148,6 +163,8 @@ int main(int argc, char* argv[]) {
 
     private fun init() {
         prefs = getSharedPreferences("ccc", MODE_PRIVATE)
+        errorStore = ErrorReportStore(this)
+        errorStore.cleanup()
         buildUi()
 
         currentName = prefs.getString("current", "main.cpp") ?: "main.cpp"
@@ -157,11 +174,13 @@ int main(int argc, char* argv[]) {
         updateLabel()
         Highlighter.apply(editor.text)
 
-        val crash = File(filesDir, "crash.txt")
-        if (crash.isFile) {
-            append("Lần chạy trước app bị crash:\n" + crash.readText() + "\n")
-            crash.delete()
+        // Read the legacy one-file crash log from older CCC builds, if present.
+        val legacyCrash = File(filesDir, "crash.txt")
+        if (legacyCrash.isFile) {
+            append("Crash log từ phiên bản CCC cũ:\n" + legacyCrash.readText() + "\n")
+            legacyCrash.delete()
         }
+        errorStore.list().firstOrNull()?.let { showReport(it) }
         if (!Toolchain.isInstalled(this)) {
             append("Chưa có trình biên dịch clang. Mở menu ⋮ → \"Cài toolchain\" để tải (cần Internet, một lần).\n")
         }
@@ -256,6 +275,33 @@ int main(int argc, char* argv[]) {
             setBackgroundColor(0xFF111111.toInt())
             addView(output, ViewGroup.LayoutParams(-1, -2))
         }
+
+        reportStatus = TextView(this).apply {
+            setTextColor(0xFFFFB86C.toInt())
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(3), dp(4), dp(3))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        reportActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF292421.toInt())
+            visibility = View.GONE
+            addView(reportStatus, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "Chi tiết"
+                transformationMethod = null
+                setOnClickListener { latestReport?.let { showReportDetails(it) } }
+            }, LinearLayout.LayoutParams(-2, dp(38)))
+            addView(Button(this@MainActivity).apply {
+                text = "Sao chép"
+                transformationMethod = null
+                setOnClickListener { latestReport?.let { copyReport(it) } }
+            }, LinearLayout.LayoutParams(-2, dp(38)))
+        }
+        root.addView(reportActions, LinearLayout.LayoutParams(-1, -2))
         root.addView(outScroll, LinearLayout.LayoutParams(-1, 0, 2f))
 
         setContentView(root)
@@ -323,6 +369,76 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    private fun showReport(report: ErrorReport) {
+        latestReport = report
+        if (::reportActions.isInitialized && ::reportStatus.isInitialized) {
+            reportStatus.text = "${report.category.title}: ${report.program}"
+            reportActions.visibility = View.VISIBLE
+        }
+    }
+
+    private fun saveAndShowReport(report: ErrorReport) {
+        val saved = try { errorStore.save(report) } catch (_: Exception) { report }
+        runOnUiThread {
+            showReport(saved)
+            append("\\n[${saved.category.title}: ${saved.message}]\\n")
+        }
+    }
+
+    private fun copyReport(report: ErrorReport) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("CCC error report", report.toText()))
+        Toast.makeText(this, "Đã sao chép báo cáo lỗi", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showReportDetails(report: ErrorReport) {
+        val body = TextView(this).apply {
+            text = report.toText()
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(body)
+            isFillViewport = true
+        }
+        AlertDialog.Builder(this)
+            .setTitle(report.category.title)
+            .setView(scroll)
+            .setPositiveButton("Sao chép") { _, _ -> copyReport(report) }
+            .setNeutralButton("Xóa báo cáo") { _, _ -> deleteReport(report) }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun deleteReport(report: ErrorReport) {
+        errorStore.delete(report)
+        val next = errorStore.list().firstOrNull()
+        latestReport = next
+        if (::reportActions.isInitialized) {
+            if (next == null) reportActions.visibility = View.GONE else showReport(next)
+        }
+        Toast.makeText(this, "Đã xóa báo cáo", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showReportHistory() {
+        val reports = errorStore.list()
+        if (reports.isEmpty()) {
+            Toast.makeText(this, "Chưa có báo cáo lỗi", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val formatter = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
+        val labels = reports.map {
+            "${formatter.format(java.util.Date(it.timestampMillis))} · ${it.category.title} · ${it.program}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Báo cáo gần đây (${reports.size})")
+            .setItems(labels) { _, index -> showReportDetails(reports[index]) }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
     // ---------------------------------------------------------------- Menu
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -336,6 +452,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_SETTINGS, 7, "Cài đặt biên dịch")
         menu.add(0, ID_SDL_SAMPLE, 8, "Mẫu SDL3 (đồ họa)")
         menu.add(0, ID_CLEAR, 9, "Xóa output")
+        menu.add(0, ID_REPORTS, 10, "Báo cáo lỗi gần đây")
         return true
     }
 
@@ -363,7 +480,8 @@ int main(int argc, char* argv[]) {
             ID_TOOLCHAIN -> installToolchain()
             ID_SETTINGS -> showSettings()
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
-            ID_CLEAR -> output.text = ""
+            ID_CLEAR -> { output.text = ""; reportActions.visibility = View.GONE }
+            ID_REPORTS -> showReportHistory()
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -636,6 +754,10 @@ int main(int argc, char* argv[]) {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SDL) {
+            finishSdlRun(resultCode, data)
+            return
+        }
         val uri: Uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         try {
@@ -728,36 +850,166 @@ int main(int argc, char* argv[]) {
         val limit = timeout()
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
-            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\n"
+            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\\n"
             return
         }
         output.text = ""
+        reportActions.visibility = View.GONE
         busy = true
         thread {
             try {
-                val bin = runner.build(src, flags, sdl) { append(it) }
-                if (bin != null) {
+                val build = runner.build(src, flags, sdl) { append(it) }
+                val bin = build.binary
+                if (bin == null) {
+                    val category = when {
+                        build.command.timedOut -> ErrorCategory.TIMEOUT
+                        build.command.manuallyStopped -> ErrorCategory.STOPPED
+                        else -> ErrorCategory.COMPILATION_ERROR
+                    }
+                    val errors = build.diagnostics.count { it.isError }
+                    val warnings = build.diagnostics.count { it.severity == "warning" }
+                    val firstError = build.diagnostics.firstOrNull { it.isError }
+                    val message = when {
+                        build.command.timedOut -> "Clang exceeded its 120-second build limit."
+                        build.command.manuallyStopped -> "Compilation was manually stopped."
+                        build.command.launchError != null -> "Could not start Clang: ${build.command.launchError}"
+                        firstError != null -> "${errors} compile error(s), ${warnings} warning(s). ${firstError.message}"
+                        else -> "Clang failed with exit code ${build.command.exitCode ?: "unknown"}."
+                    }
+                    val diagnostics = build.diagnostics.joinToString("\\n") {
+                        "${it.file}:${it.line}:${it.column}: ${it.severity}: ${it.message}"
+                    }
+                    val report = ErrorReportStore.newReport(
+                        context = this,
+                        category = category,
+                        program = currentName,
+                        stage = "compile",
+                        message = message,
+                        exitCode = build.command.exitCode,
+                        logs = build.command.logs() + "\\n=== parsed diagnostics ===\\n" + diagnostics,
+                    )
+                    saveAndShowReport(report)
+                } else {
+                    val warningCount = build.diagnostics.count { it.severity == "warning" }
+                    if (warningCount > 0) append("[Clang: $warningCount warning(s); xem output đầy đủ ở trên]\\n")
                     if (sdl) {
-                        append("[Đang mở cửa sổ SDL3... Thoát bằng nút Back. SDL_Log xem bằng logcat]\n")
-                        runOnUiThread { launchSdl(bin) }
+                        append("[Đang mở SDL3 trong tiến trình riêng :sdl. Thoát bằng Back; SDL_Log xem bằng logcat.]\\n")
+                        val marker = File(cacheDir, "ccc-sdl-${System.currentTimeMillis()}-${Thread.currentThread().id}.marker")
+                        marker.delete()
+                        runOnUiThread { launchSdl(bin, marker, build.crashRuntimeEnabled, build.command.logs()) }
                     } else {
-                        runner.run(bin, stdin, limit) { append(it) }
+                        val run = runner.run(bin, stdin, limit) { append(it) }
+                        val category = run.category
+                        if (category != null) {
+                            val message = when (category) {
+                                ErrorCategory.NATIVE_CRASH -> "The process terminated after ${signalName(run.marker?.signal ?: -1)}."
+                                ErrorCategory.UNHANDLED_EXCEPTION -> "Uncaught C++ exception: ${run.marker?.detail.orEmpty()}"
+                                ErrorCategory.TERMINATE -> run.marker?.detail ?: "std::terminate() was called."
+                                ErrorCategory.TIMEOUT -> "The program exceeded the configured ${limit}-second execution limit."
+                                ErrorCategory.STOPPED -> "The program was stopped by the user."
+                                else -> "Program exited with status ${run.command.exitCode ?: "unknown"}."
+                            }
+                            val report = ErrorReportStore.newReport(
+                                context = this,
+                                category = category,
+                                program = currentName,
+                                stage = "run",
+                                message = message,
+                                exitCode = run.command.exitCode,
+                                signal = run.marker?.signal,
+                                logs = build.command.logs() + "\\n=== program output ===\\n" + run.command.logs(),
+                            )
+                            saveAndShowReport(report)
+                        }
                     }
                 }
             } catch (e: Exception) {
-                append("Lỗi: ${e.message}\n")
+                val report = ErrorReportStore.newReport(
+                    context = this,
+                    category = ErrorCategory.RUNTIME_ERROR,
+                    program = currentName,
+                    stage = "CCC runner",
+                    message = e.message ?: e.javaClass.simpleName,
+                    stackTrace = App.stackTrace(e),
+                )
+                saveAndShowReport(report)
+                append("Lỗi: ${e.message}\\n")
             } finally {
                 busy = false
             }
         }
     }
 
-    private fun launchSdl(lib: File) {
-        startActivity(
-            Intent(this, SDLAppActivity::class.java)
-                .putExtra("lib", lib.path)
-                .putExtra("cxx", File(Toolchain.usr(this), "lib/libc++_shared.so").path),
-        )
+    private fun launchSdl(lib: File, marker: File, crashRuntimeEnabled: Boolean, buildLogs: String) {
+        pendingSdl = PendingSdl(currentName, marker, crashRuntimeEnabled, buildLogs)
+        try {
+            startActivityForResult(
+                Intent(this, SDLAppActivity::class.java)
+                    .putExtra("lib", lib.path)
+                    .putExtra("cxx", File(Toolchain.usr(this), "lib/libc++_shared.so").path)
+                    .putExtra("crashMarker", marker.absolutePath),
+                REQ_SDL,
+            )
+        } catch (e: Exception) {
+            pendingSdl = null
+            val report = ErrorReportStore.newReport(
+                context = this,
+                category = ErrorCategory.RUNTIME_ERROR,
+                program = currentName,
+                stage = "SDL launch",
+                message = e.message ?: "Could not launch SDL activity.",
+                logs = buildLogs,
+            )
+            saveAndShowReport(report)
+        }
+    }
+
+    private fun finishSdlRun(resultCode: Int, data: Intent?) {
+        val pending = pendingSdl ?: return
+        pendingSdl = null
+        val marker = CrashMarker.read(pending.markerFile)
+        pending.markerFile.delete()
+        if (marker != null) {
+            val category = when (marker.kind) {
+                "UNHANDLED_EXCEPTION" -> ErrorCategory.UNHANDLED_EXCEPTION
+                "TERMINATE" -> ErrorCategory.TERMINATE
+                "SIGNAL" -> ErrorCategory.NATIVE_CRASH
+                else -> ErrorCategory.NATIVE_CRASH
+            }
+            val message = when (category) {
+                ErrorCategory.UNHANDLED_EXCEPTION -> "Uncaught C++ exception in SDL process: ${marker.detail}"
+                ErrorCategory.TERMINATE -> marker.detail
+                else -> "SDL process received ${signalName(marker.signal ?: -1)}."
+            }
+            saveAndShowReport(ErrorReportStore.newReport(
+                context = this,
+                category = category,
+                program = pending.program,
+                stage = "SDL :sdl process",
+                message = message,
+                signal = marker.signal,
+                logs = pending.buildLogs +
+                    "\\nCrash marker: ${marker.kind} ${marker.detail}\\n" +
+                    "SDL_Log is written to Android logcat; stock Android may restrict CCC from reading it.",
+            ))
+        } else {
+            val reason = data?.getStringExtra("ccc_sdl_exit")
+            if (resultCode != RESULT_OK && reason != "back") {
+                saveAndShowReport(ErrorReportStore.newReport(
+                    context = this,
+                    category = ErrorCategory.SDL_PROCESS_LOST,
+                    program = pending.program,
+                    stage = "SDL :sdl process",
+                    message = "The SDL Activity returned without a normal result and no native crash marker was available.",
+                    logs = pending.buildLogs +
+                        "\\nNo native marker was captured. The crash runtime was " +
+                        (if (pending.crashRuntimeEnabled) "linked, but the marker may have been unavailable." else "not available for this build.") +
+                        "\\nSDL_Log is written to Android logcat and may not be readable by CCC.",
+                ))
+            } else {
+                append(if (reason == "back") "[SDL3 đã đóng bằng Back.]\\n" else "[SDL3 kết thúc bình thường.]\\n")
+            }
+        }
     }
 
     override fun onPause() {
