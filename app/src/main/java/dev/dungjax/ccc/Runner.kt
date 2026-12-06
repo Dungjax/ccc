@@ -130,7 +130,7 @@ class Runner(private val ctx: Context) {
         } + "\n")
 
         val t0 = System.currentTimeMillis()
-        val result = execute(cmd, null, 120, src.parentFile, emptyMap())
+        val result = execute(cmd, null, 120, src.parentFile, emptyMap(), emit)
         val elapsed = System.currentTimeMillis() - t0
         if (result.timedOut) emit("\n[Compiler timeout: quá 120 giây, đã dừng]\n")
         if (result.manuallyStopped) emit("\n[Đã dừng biên dịch theo yêu cầu]\n")
@@ -193,7 +193,7 @@ class Runner(private val ctx: Context) {
                 "-o",
                 objectFile.path,
             )
-            val result = execute(cmd, null, 60, dir, emptyMap())
+            val result = execute(cmd, null, 60, dir, emptyMap(), emit)
             if (result.exitCode == 0 && objectFile.isFile && objectFile.length() > 0L) {
                 emit("[CCC: Runtime ghi nhận crash đã sẵn sàng]\n")
                 return objectFile
@@ -221,9 +221,10 @@ class Runner(private val ctx: Context) {
             timeoutSec,
             bin.parentFile,
             mapOf("CCC_CRASH_FILE" to markerFile.absolutePath),
+            emit,
         )
         val elapsed = System.currentTimeMillis() - t0
-        val marker = CrashMarker.read(markerFile)
+        val marker = CrashMarker.read(markerFile) ?: CrashMarker.parseText(result.stderr)
         markerFile.delete()
 
         val category = when {
@@ -256,6 +257,7 @@ class Runner(private val ctx: Context) {
         timeoutSec: Long,
         dir: File?,
         extraEnv: Map<String, String>,
+        emit: (String) -> Unit,
     ): CommandOutcome {
         stopped = false
         val pb = ProcessBuilder(cmd).redirectErrorStream(false)
