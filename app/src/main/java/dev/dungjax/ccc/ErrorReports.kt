@@ -221,7 +221,7 @@ data class CrashMarker(
             } else {
                 primary
             }
-remove old marker return        }
+        }
     }
 }
 
