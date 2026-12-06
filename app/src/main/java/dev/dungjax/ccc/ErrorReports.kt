@@ -15,7 +15,7 @@ enum class ErrorCategory(val title: String, val beginnerHint: String) {
     UNHANDLED_EXCEPTION("Unhandled C++ Exception", "A C++ exception escaped without being caught. Check the exception message and the call path."),
     TERMINATE("std::terminate()", "The program called std::terminate(), or a termination handler was invoked."),
     NATIVE_CRASH("Native Crash", "The process received a fatal native signal. The report may not contain a stack trace."),
-    TIMEOUT("Timeout", "The program exceeded its configured time limit and was stopped."),
+    TIMEOUT("Timeout", "The compiler or program exceeded its configured time limit and was stopped."),
     STOPPED("Manually Stopped", "The program was stopped by the user."),
     SDL_PROCESS_LOST("SDL Process Ended Unexpectedly", "The separate SDL process ended without reporting a normal Back-button exit."),
     APP_CRASH("CCC Runtime Error", "An Android/Kotlin exception occurred inside CCC.")
