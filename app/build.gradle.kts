@@ -31,6 +31,17 @@ android {
         checkReleaseBuilds = false
     }
 
+    signingConfigs {
+        // Fixed debug key committed to the repo so every CI build has the same
+        // signature and installs as an update over the previous one.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
