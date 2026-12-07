@@ -109,6 +109,13 @@ class Runner(private val ctx: Context) {
             outDir.listFiles()?.forEach { it.delete() }
             out = File(outDir, "libapp" + System.currentTimeMillis() + ".so")
             extra += listOf("-shared", "-fPIC", "-isystem", Sdl.includeDir(ctx).path)
+            // SDL3 no longer includes SDL_main.h from SDL.h. Without it, main() is not renamed to
+            // SDL_main and Android cannot start the program, so add it when the source did not.
+            val srcText = runCatching { src.readText() }.getOrDefault("")
+            if (!Regex("""SDL_main\.h|SDL_MAIN_HANDLED|SDL_MAIN_USE_CALLBACKS""").containsMatchIn(srcText)) {
+                extra += listOf("-include", "SDL3/SDL_main.h")
+                emit("[CCC: added #include <SDL3/SDL_main.h> automatically so Android can find SDL_main]\n")
+            }
         } else {
             val outDir = File(ctx.filesDir, "build").apply { mkdirs() }
             out = File(outDir, src.nameWithoutExtension.ifEmpty { "a" } + ".out")
@@ -148,7 +155,18 @@ class Runner(private val ctx: Context) {
         if (errorCount > 0 || warningCount > 0) {
             emit("[Clang diagnostics: $errorCount error(s), $warningCount warning(s)]\n")
         }
-        val binary = if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile) {
+        var finalResult = result
+        val binary = if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile &&
+            sdl && !exportsSdlMain(out)
+        ) {
+            val reason = "The library does not export SDL_main, so Android cannot start it. " +
+                "Add #include <SDL3/SDL_main.h> to the file that defines main() (and keep main's " +
+                "signature as int main(int argc, char* argv[]))."
+            emit("[Compilation failed: $reason]\n")
+            out.delete()
+            finalResult = result.copy(launchError = reason)
+            null
+        } else if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile) {
             out.setExecutable(true, false)
             emit("[Compilation succeeded, $elapsed ms]\n")
             out
@@ -160,7 +178,18 @@ class Runner(private val ctx: Context) {
             }
             null
         }
-        return BuildOutcome(binary, result, diagnostics, elapsed, crashEnabled)
+        return BuildOutcome(binary, finalResult, diagnostics, elapsed, crashEnabled)
+    }
+
+    /** True if the shared library's dynamic symbol names include SDL_main (the entry SDL's Java side looks up). */
+    private fun exportsSdlMain(lib: File): Boolean {
+        val bytes = try { lib.readBytes() } catch (_: java.io.IOException) { return true } // can't tell: don't block
+        val needle = "\u0000SDL_main\u0000".toByteArray(Charsets.ISO_8859_1)
+        outer@ for (i in 0..bytes.size - needle.size) {
+            for (j in needle.indices) if (bytes[i + j] != needle[j]) continue@outer
+            return true
+        }
+        return false
     }
 
     private fun compilerBase(usr: File): ArrayList<String> {
