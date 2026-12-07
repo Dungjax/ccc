@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
     private lateinit var fileLabel: TextView
+    private lateinit var tabsScroll: HorizontalScrollView
+    private lateinit var tabsContainer: LinearLayout
     private lateinit var reportActions: LinearLayout
     private lateinit var reportStatus: TextView
     private lateinit var prefs: SharedPreferences
@@ -57,6 +59,17 @@ class MainActivity : Activity() {
     private val runner by lazy { Runner(this) }
     private val uiHandler = Handler(Looper.getMainLooper())
     private val highlightTask = Runnable { Highlighter.apply(editor.text) }
+
+    private data class OpenDocument(
+        val name: String,
+        var content: String,
+        var dirty: Boolean = false,
+        var cursorPosition: Int = 0,
+    )
+
+    private val openDocuments = mutableListOf<OpenDocument>()
+    private var activeDocumentIndex = 0
+    private var suppressEditorChanges = false
 
     private var currentName = "main.cpp"
     private var dirty = false
@@ -79,6 +92,7 @@ class MainActivity : Activity() {
         const val ID_FIND_REPLACE = 10
         const val ID_REPORTS = 11
         const val REQ_SDL = 3
+        const val PREF_OPEN_FILES = "open_files"
         const val PENDING_SDL_PROGRAM = "pending_sdl_program"
         const val PENDING_SDL_MARKER = "pending_sdl_marker"
         const val PENDING_SDL_INSTRUMENTED = "pending_sdl_instrumented"
@@ -170,11 +184,32 @@ int main(int argc, char* argv[]) {
         errorStore.cleanup()
         buildUi()
 
-        currentName = prefs.getString("current", "main.cpp") ?: "main.cpp"
-        val f = File(projects, currentName)
-        editor.setText(if (f.isFile) f.readText() else TEMPLATE)
-        dirty = !f.isFile
+        currentName = safeName(prefs.getString("current", "main.cpp") ?: "main.cpp")
+        val savedNames = prefs.getStringSet(PREF_OPEN_FILES, null)
+            ?.map { safeName(it) }
+            ?.distinct()
+            .orEmpty()
+        val names = (savedNames + currentName).distinct()
+        openDocuments.clear()
+        for (name in names) {
+            val file = File(projects, name)
+            if (file.isFile) {
+                openDocuments += OpenDocument(name, file.readText())
+            } else if (name == currentName) {
+                openDocuments += OpenDocument(name, TEMPLATE, dirty = true)
+            }
+        }
+        if (openDocuments.isEmpty()) {
+            openDocuments += OpenDocument(currentName, TEMPLATE, dirty = true)
+        }
+        activeDocumentIndex = openDocuments.indexOfFirst { it.name == currentName }.let { if (it >= 0) it else 0 }
+        currentName = openDocuments[activeDocumentIndex].name
+        dirty = openDocuments[activeDocumentIndex].dirty
+        suppressEditorChanges = true
+        editor.setText(openDocuments[activeDocumentIndex].content)
+        suppressEditorChanges = false
         updateLabel()
+        refreshTabs()
         Highlighter.apply(editor.text)
 
         // Read the legacy one-file crash log from older CCC builds, if present.
