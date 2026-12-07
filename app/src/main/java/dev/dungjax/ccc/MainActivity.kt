@@ -26,6 +26,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -405,6 +406,13 @@ int main(int argc, char* argv[]) {
     private fun updateOutputForKeyboard(keyboardVisible: Boolean) {
         if (!::outputPanel.isInitialized) return
         outputPanel.visibility = if (keyboardVisible) View.GONE else View.VISIBLE
+    }
+
+    private fun showOutputForRun() {
+        if (!::outputPanel.isInitialized) return
+        val inputMethod = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        inputMethod?.hideSoftInputFromWindow(editor.windowToken, 0)
+        outputPanel.visibility = View.VISIBLE
     }
 
     private fun showFileManagementMenu(anchor: View) {
@@ -1182,8 +1190,10 @@ int main(int argc, char* argv[]) {
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
             output.text = "This APK does not include SDL3 (libSDL3.so is missing). Install the latest APK.\n"
+            showOutputForRun()
             return
         }
+        showOutputForRun()
         output.text = ""
         reportActions.visibility = View.GONE
         busy = true

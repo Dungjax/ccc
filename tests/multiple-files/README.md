@@ -20,8 +20,9 @@ This feature adds multi-select importing and an in-app tab strip. Each tab has a
 ## Editor layout and file-menu checks
 
 13. Show the on-screen keyboard by tapping the source editor without typing. The output panel should hide immediately and the editor should expand. Dismiss the keyboard without changing text; the output panel should reappear.
-14. Tap the folder icon and verify it contains New file, Saved files, Open files, Export to device, and Close current tab.
-15. Verify those file-management actions are no longer duplicated in the three-dot menu, while Find & replace, Toolchain, Settings, SDL3, Clear output, and Reports remain available there.
+14. With the keyboard open, tap **Run**. CCC should dismiss the keyboard and show the output panel for build/run logs; it must remain visible while the program runs.
+15. Tap the folder icon and verify it contains New file, Saved files, Open files, Export to device, and Close current tab.
+16. Verify those file-management actions are no longer duplicated in the three-dot menu, while Find & replace, Toolchain, Settings, SDL3, Clear output, and Reports remain available there.
 
 ## Scope
 

@@ -10,7 +10,7 @@ CCC is an Android IDE for editing, compiling with **real Clang**, and running C+
 - Run programs with stdin input, an execution time limit, and a Stop button
 - File management with multiple files open in tabs; multi-select files from device storage (Storage Access Framework)
 - A folder icon beside the file tabs opens New file, Saved files, Open files, Export, and Close tab actions; these actions are kept out of the three-dot menu
-- The output panel automatically hides while the phone's on-screen keyboard is visible and reappears when the keyboard closes; typing itself is not the trigger
+- The output panel automatically hides while the phone's on-screen keyboard is visible and reappears when the keyboard closes; starting a program dismisses the keyboard and forces the output panel open
 - Switch between file tabs; long-press a tab to close it (unsaved changes are saved before the tab closes)
 
 ## Getting started
