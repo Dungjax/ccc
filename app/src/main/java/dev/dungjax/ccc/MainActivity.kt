@@ -41,7 +41,6 @@ class MainActivity : Activity() {
     private lateinit var output: TextView
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
-    private lateinit var fileLabel: TextView
     private lateinit var tabsScroll: HorizontalScrollView
     private lateinit var tabsContainer: LinearLayout
     private lateinit var reportActions: LinearLayout
@@ -106,7 +105,7 @@ class MainActivity : Activity() {
 int main() {
     std::vector<std::string> names = {"Android", "clang", "C++"};
     for (const auto& n : names) {
-        std::cout << "Xin chào, " << n << "!" << std::endl;
+        std::cout << "Hello, " << n << "!" << std::endl;
     }
     return 0;
 }
@@ -114,17 +113,17 @@ int main() {
         const val SDL_TEMPLATE = """#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
-// Chạm/kéo trên màn hình để di chuyển hình vuông. Log: SDL_Log (xem bằng logcat).
+// Touch or drag on the screen to move the square. Logs: SDL_Log (view with logcat).
 int main(int argc, char* argv[]) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("SDL_Init lỗi: %s", SDL_GetError());
+        SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     if (!SDL_CreateWindowAndRenderer("CCC SDL3", 0, 0, SDL_WINDOW_FULLSCREEN, &window, &renderer)) {
-        SDL_Log("Tạo cửa sổ lỗi: %s", SDL_GetError());
+        SDL_Log("Window creation failed: %s", SDL_GetError());
         return 1;
     }
 
@@ -171,7 +170,7 @@ int main(int argc, char* argv[]) {
 
     private fun showFatal(text: String) {
         val tv = TextView(this).apply {
-            this.text = "CCC gặp lỗi khi khởi động. Hãy chụp màn hình hoặc sao chép nội dung này gửi cho người phát triển:\n\n$text"
+            this.text = "CCC encountered a startup error. Take a screenshot or copy this text and send it to the developer:\n\n$text"
             setTextIsSelectable(true)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             textSize = 12f
@@ -209,19 +208,18 @@ int main(int argc, char* argv[]) {
         suppressEditorChanges = true
         editor.setText(openDocuments[activeDocumentIndex].content)
         suppressEditorChanges = false
-        updateLabel()
         refreshTabs()
         Highlighter.apply(editor.text)
 
         // Read the legacy one-file crash log from older CCC builds, if present.
         val legacyCrash = File(filesDir, "crash.txt")
         if (legacyCrash.isFile) {
-            append("Crash log từ phiên bản CCC cũ:\n" + legacyCrash.readText() + "\n")
+            append("Crash log from an older version of CCC:\n" + legacyCrash.readText() + "\n")
             legacyCrash.delete()
         }
         errorStore.list().firstOrNull()?.let { showReport(it) }
         if (!Toolchain.isInstalled(this)) {
-            append("Chưa có trình biên dịch clang. Mở menu ⋮ → \"Cài toolchain\" để tải (cần Internet, một lần).\n")
+            append("Clang is not installed. Open the ⋮ menu → \"Install toolchain\" to download it (requires an Internet connection; one-time setup).\n")
         }
     }
 
@@ -236,15 +234,6 @@ int main(int argc, char* argv[]) {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Highlighter.BG)
         }
-
-        fileLabel = TextView(this).apply {
-            setTextColor(0xFF9CDCFE.toInt())
-            setBackgroundColor(0xFF2D2D2D.toInt())
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            typeface = Typeface.MONOSPACE
-            textSize = 13f
-        }
-        root.addView(fileLabel, LinearLayout.LayoutParams(-1, -2))
 
         tabsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -280,12 +269,11 @@ int main(int argc, char* argv[]) {
                             if (!document.dirty) {
                                 document.dirty = true
                                 dirty = true
-                                updateLabel()
                                 refreshTabs()
                             }
                         } else {
                             dirty = true
-                            updateLabel()
+                            refreshTabs()
                         }
                     }
                     if (::lineNumbers.isInitialized) lineNumbers.updateLineCount(s)
@@ -317,7 +305,7 @@ int main(int argc, char* argv[]) {
         root.addView(symbolBar(), LinearLayout.LayoutParams(-1, -2))
 
         stdinBox = EditText(this).apply {
-            hint = "stdin (dữ liệu nhập cho chương trình)"
+            hint = "stdin (program input)"
             setHintTextColor(0xFF777777.toInt())
             setTextColor(Highlighter.FG)
             setBackgroundColor(0xFF2D2D2D.toInt())
@@ -357,12 +345,12 @@ int main(int argc, char* argv[]) {
             visibility = View.GONE
             addView(reportStatus, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(this@MainActivity).apply {
-                text = "Chi tiết"
+                text = "Details"
                 transformationMethod = null
                 setOnClickListener { latestReport?.let { showReportDetails(it) } }
             }, LinearLayout.LayoutParams(-2, dp(38)))
             addView(Button(this@MainActivity).apply {
-                text = "Sao chép"
+                text = "Copy"
                 transformationMethod = null
                 setOnClickListener { latestReport?.let { copyReport(it) } }
             }, LinearLayout.LayoutParams(-2, dp(38)))
@@ -418,10 +406,6 @@ int main(int argc, char* argv[]) {
         } else {
             null
         }
-    }
-
-    private fun updateLabel() {
-        fileLabel.text = currentName + if (dirty) " •" else ""
     }
 
     private fun captureActiveDocument() {
@@ -487,7 +471,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
         Highlighter.apply(editor.text)
         lineNumbers.updateLineCount(editor.text)
@@ -496,17 +479,17 @@ int main(int argc, char* argv[]) {
     private fun requestCloseDocument(index: Int) {
         if (index !in openDocuments.indices) return
         if (openDocuments.size == 1) {
-            Toast.makeText(this, "Ít nhất một tệp phải được mở", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "At least one file must remain open.", Toast.LENGTH_SHORT).show()
             return
         }
         captureActiveDocument()
         val document = openDocuments[index]
         if (document.dirty) {
             AlertDialog.Builder(this)
-                .setTitle("Đóng " + document.name + "?")
-                .setMessage("Tệp có thay đổi chưa lưu. CCC sẽ lưu tệp trước khi đóng tab.")
-                .setPositiveButton("Lưu và đóng") { _, _ -> closeDocumentNow(index) }
-                .setNegativeButton("Hủy", null)
+                .setTitle("Close " + document.name + "?")
+                .setMessage("This file has unsaved changes. CCC will save it before closing the tab.")
+                .setPositiveButton("Save and close") { _, _ -> closeDocumentNow(index) }
+                .setNegativeButton("Cancel", null)
                 .show()
         } else {
             closeDocumentNow(index)
@@ -539,7 +522,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
     }
 
@@ -562,7 +544,6 @@ int main(int argc, char* argv[]) {
                 editor.setText(suppliedText)
                 editor.setSelection(0)
                 suppressEditorChanges = false
-                updateLabel()
                 refreshTabs()
                 Highlighter.apply(editor.text)
                 lineNumbers.updateLineCount(editor.text)
@@ -588,7 +569,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
         Highlighter.apply(editor.text)
         lineNumbers.updateLineCount(editor.text)
@@ -617,7 +597,7 @@ int main(int argc, char* argv[]) {
         val display = displayName(uri) ?: "opened.cpp"
         val name = uniqueImportedName(display)
         val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: throw java.io.IOException("Không thể đọc tệp $display")
+            ?: throw java.io.IOException("Could not read file $display")
         // Copy into app storage so tabs remain available after the picker permission ends.
         openLocalDocument(name, text)
     }
@@ -627,7 +607,7 @@ int main(int argc, char* argv[]) {
             output.append(s)
             val len = output.text.length
             if (len > MAX_OUTPUT) {
-                output.text = "…(đã cắt bớt)…\n" + output.text.subSequence(len - MAX_OUTPUT / 2, len)
+                output.text = "…(truncated)…\n" + output.text.subSequence(len - MAX_OUTPUT / 2, len)
             }
             outScroll.post { outScroll.fullScroll(View.FOCUS_DOWN) }
         }
@@ -652,7 +632,7 @@ int main(int argc, char* argv[]) {
     private fun copyReport(report: ErrorReport) {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("CCC error report", report.toText()))
-        Toast.makeText(this, "Đã sao chép báo cáo lỗi", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Error report copied.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showReportDetails(report: ErrorReport) {
@@ -670,9 +650,9 @@ int main(int argc, char* argv[]) {
         AlertDialog.Builder(this)
             .setTitle(report.category.title)
             .setView(scroll)
-            .setPositiveButton("Sao chép") { _, _ -> copyReport(report) }
-            .setNeutralButton("Xóa báo cáo") { _, _ -> deleteReport(report) }
-            .setNegativeButton("Đóng", null)
+            .setPositiveButton("Copy") { _, _ -> copyReport(report) }
+            .setNeutralButton("Delete report") { _, _ -> deleteReport(report) }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -683,13 +663,13 @@ int main(int argc, char* argv[]) {
         if (::reportActions.isInitialized) {
             if (next == null) reportActions.visibility = View.GONE else showReport(next)
         }
-        Toast.makeText(this, "Đã xóa báo cáo", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Error report deleted.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showReportHistory() {
         val reports = errorStore.list()
         if (reports.isEmpty()) {
-            Toast.makeText(this, "Chưa có báo cáo lỗi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No error reports yet.", Toast.LENGTH_SHORT).show()
             return
         }
         val formatter = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
@@ -697,27 +677,27 @@ int main(int argc, char* argv[]) {
             "${formatter.format(java.util.Date(it.timestampMillis))} · ${it.category.title} · ${it.program}"
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Báo cáo gần đây (${reports.size})")
+            .setTitle("Recent reports (${reports.size})")
             .setItems(labels) { _, index -> showReportDetails(reports[index]) }
-            .setNegativeButton("Đóng", null)
+            .setNegativeButton("Close", null)
             .show()
     }
 
     // ---------------------------------------------------------------- Menu
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, ID_RUN, 0, "▶ Chạy").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, ID_NEW, 1, "Tệp mới")
-        menu.add(0, ID_FILES, 2, "Tệp đã lưu")
-        menu.add(0, ID_OPEN, 3, "Mở tệp (chọn nhiều)")
-        menu.add(0, ID_EXPORT, 4, "Xuất ra thiết bị")
-        menu.add(0, ID_FIND_REPLACE, 5, "Tìm & thay thế")
-        menu.add(0, ID_TOOLCHAIN, 6, "Cài toolchain")
-        menu.add(0, ID_SETTINGS, 7, "Cài đặt biên dịch")
-        menu.add(0, ID_SDL_SAMPLE, 8, "Mẫu SDL3 (đồ họa)")
-        menu.add(0, ID_CLEAR, 9, "Xóa output")
-        menu.add(0, ID_REPORTS, 10, "Báo cáo lỗi gần đây")
-        menu.add(0, ID_CLOSE_TAB, 11, "Đóng tab hiện tại")
+        menu.add(0, ID_RUN, 0, "▶ Run").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, ID_NEW, 1, "New file")
+        menu.add(0, ID_FILES, 2, "Saved files")
+        menu.add(0, ID_OPEN, 3, "Open files (multi-select)")
+        menu.add(0, ID_EXPORT, 4, "Export to device")
+        menu.add(0, ID_FIND_REPLACE, 5, "Find & replace")
+        menu.add(0, ID_TOOLCHAIN, 6, "Install toolchain")
+        menu.add(0, ID_SETTINGS, 7, "Build settings")
+        menu.add(0, ID_SDL_SAMPLE, 8, "SDL3 sample (graphics)")
+        menu.add(0, ID_CLEAR, 9, "Clear output")
+        menu.add(0, ID_REPORTS, 10, "Recent error reports")
+        menu.add(0, ID_CLOSE_TAB, 11, "Close current tab")
         return true
     }
 
@@ -775,7 +755,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
     }
 
@@ -786,10 +765,10 @@ int main(int argc, char* argv[]) {
     private fun askNewFile() {
         val input = EditText(this).apply { setText("untitled.cpp") }
         AlertDialog.Builder(this)
-            .setTitle("Tệp mới")
+            .setTitle("New file")
             .setView(input)
-            .setPositiveButton("Tạo") { _, _ -> load(safeName(input.text.toString()), TEMPLATE) }
-            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Create") { _, _ -> load(safeName(input.text.toString()), TEMPLATE) }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -808,7 +787,7 @@ int main(int argc, char* argv[]) {
         }
 
         val findInput = EditText(this).apply {
-            hint = "Nội dung cần tìm"
+            hint = "Text to find"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             if (selectedText.isNotBlank() && !selectedText.contains("\n")) {
@@ -817,16 +796,16 @@ int main(int argc, char* argv[]) {
             }
         }
         val replaceInput = EditText(this).apply {
-            hint = "Thay bằng"
+            hint = "Replace with"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         val caseSensitive = CheckBox(this).apply {
-            text = "Phân biệt chữ hoa / chữ thường"
+            text = "Match case"
             isChecked = false
         }
         val status = TextView(this).apply {
-            text = "Nhập nội dung cần tìm"
+            text = "Enter text to find"
             setTextColor(0xFF9CDCFE.toInt())
             textSize = 13f
             setPadding(0, dp(4), 0, dp(8))
@@ -861,7 +840,7 @@ int main(int argc, char* argv[]) {
         fun findNext(): Boolean {
             val needle = query()
             if (needle.isEmpty()) {
-                status.text = "Hãy nhập nội dung cần tìm"
+                status.text = "Enter text to find."
                 return false
             }
             val content = editor.text.toString()
@@ -875,21 +854,21 @@ int main(int argc, char* argv[]) {
             val wrapped = index < 0
             if (wrapped) index = content.indexOf(needle, 0, ignoreCase())
             if (index < 0) {
-                status.text = "Không tìm thấy “$needle”"
+                status.text = "“$needle” not found."
                 return false
             }
             editor.requestFocus()
             editor.setSelection(index, index + needle.length)
             val total = countMatches(content, needle, ignoreCase())
-            status.text = "Kết quả ${countMatches(content.substring(0, index + needle.length), needle, ignoreCase())}/$total" +
-                if (wrapped) " · Đã quay về đầu" else ""
+            status.text = "Match ${countMatches(content.substring(0, index + needle.length), needle, ignoreCase())}/$total" +
+                if (wrapped) " · Wrapped to beginning" else ""
             return true
         }
 
         fun findPrevious(): Boolean {
             val needle = query()
             if (needle.isEmpty()) {
-                status.text = "Hãy nhập nội dung cần tìm"
+                status.text = "Enter text to find."
                 return false
             }
             val content = editor.text.toString()
@@ -899,7 +878,7 @@ int main(int argc, char* argv[]) {
             val wrapped = index < 0
             if (wrapped) index = content.lastIndexOf(needle, content.length - needle.length, ignoreCase())
             if (index < 0) {
-                status.text = "Không tìm thấy “$needle”"
+                status.text = "“$needle” not found."
                 return false
             }
             editor.requestFocus()
@@ -907,14 +886,14 @@ int main(int argc, char* argv[]) {
             val total = countMatches(content, needle, ignoreCase())
             val before = content.substring(0, index)
             val position = countMatches(before, needle, ignoreCase()) + 1
-            status.text = "Kết quả $position/$total" + if (wrapped) " · Đã quay về cuối" else ""
+            status.text = "Match $position/$total" + if (wrapped) " · Wrapped to end" else ""
             return true
         }
 
         fun replaceCurrent() {
             val needle = query()
             if (needle.isEmpty()) {
-                status.text = "Hãy nhập nội dung cần tìm"
+                status.text = "Enter text to find."
                 return
             }
             val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
@@ -924,7 +903,7 @@ int main(int argc, char* argv[]) {
                 a, needle, 0, needle.length, ignoreCase(),
             )
             if (!selectedIsMatch) {
-                if (findNext()) status.text = "Đã chọn kết quả. Nhấn “Thay thế” lần nữa để thay."
+                if (findNext()) status.text = "Match selected. Tap “Replace” again to replace it."
                 return
             }
 
@@ -934,13 +913,13 @@ int main(int argc, char* argv[]) {
             editor.setSelection(cursor)
             val remaining = countMatches(editor.text.toString(), needle, ignoreCase())
             if (remaining > 0) findNext()
-            status.text = "Đã thay thế 1 kết quả · Còn $remaining kết quả"
+            status.text = "Replaced 1 match · $remaining remaining"
         }
 
         fun replaceAll() {
             val needle = query()
             if (needle.isEmpty()) {
-                status.text = "Hãy nhập nội dung cần tìm"
+                status.text = "Enter text to find."
                 return
             }
             val content = editor.text.toString()
@@ -951,7 +930,7 @@ int main(int argc, char* argv[]) {
                 at = content.indexOf(needle, at + needle.length, ignoreCase())
             }
             if (positions.isEmpty()) {
-                status.text = "Không tìm thấy “$needle”"
+                status.text = "“$needle” not found."
                 return
             }
 
@@ -965,28 +944,28 @@ int main(int argc, char* argv[]) {
                 editable.replace(position, position + needle.length, replacement)
             }
             editor.setSelection((oldCursor + shiftBeforeCursor).coerceIn(0, editable.length))
-            status.text = "Đã thay thế tất cả: ${positions.size} kết quả"
+            status.text = "Replaced all: ${positions.size} matches"
         }
 
         panel.addView(
             buttonRow(
-                "Tìm trước" to { findPrevious() },
-                "Tìm tiếp" to { findNext() },
+                "Find previous" to { findPrevious() },
+                "Find next" to { findNext() },
             ),
             LinearLayout.LayoutParams(-1, -2),
         )
         panel.addView(
             buttonRow(
-                "Thay thế" to { replaceCurrent() },
-                "Thay tất cả" to { replaceAll() },
+                "Replace" to { replaceCurrent() },
+                "Replace all" to { replaceAll() },
             ),
             LinearLayout.LayoutParams(-1, -2),
         )
 
         AlertDialog.Builder(this)
-            .setTitle("Tìm & thay thế")
+            .setTitle("Find & replace")
             .setView(panel)
-            .setNegativeButton("Đóng", null)
+            .setNegativeButton("Close", null)
             .show()
         findInput.requestFocus()
     }
@@ -1006,13 +985,13 @@ int main(int argc, char* argv[]) {
         if (dirty || openDocuments.any { it.dirty }) save()
         val files = projects.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
         if (files.isEmpty()) {
-            Toast.makeText(this, "Chưa có tệp nào", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No saved files yet.", Toast.LENGTH_SHORT).show()
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Tệp đã lưu")
+            .setTitle("Saved files")
             .setItems(files.map { it.name }.toTypedArray()) { _, i -> load(files[i].name, null) }
-            .setNegativeButton("Đóng", null)
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -1047,13 +1026,13 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     if (opened > 0) {
-                        Toast.makeText(this, "Đã mở " + opened + " tệp trong CCC", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Opened " + opened + " file(s) in CCC.", Toast.LENGTH_SHORT).show()
                     }
                     if (failures.isNotEmpty()) {
                         AlertDialog.Builder(this)
-                            .setTitle("Không mở được " + failures.size + " tệp")
+                            .setTitle("Could not open " + failures.size + " file(s)")
                             .setMessage(failures.joinToString("\n").take(4000))
-                            .setPositiveButton("Đóng", null)
+                            .setPositiveButton("Close", null)
                             .show()
                     }
                 }
@@ -1063,11 +1042,11 @@ int main(int argc, char* argv[]) {
                     contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
                         it.write(editor.text.toString())
                     }
-                    Toast.makeText(this, "Đã xuất tệp", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "File exported.", Toast.LENGTH_SHORT).show()
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi: " + e.message, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Error: " + e.message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1093,7 +1072,7 @@ int main(int argc, char* argv[]) {
                 runOnUiThread { then?.invoke() }
             } catch (e: Exception) {
                 busy = false
-                append("Lỗi cài toolchain: ${e.message}\n")
+                append("Toolchain installation failed: ${e.message}\n")
             }
         }
     }
@@ -1107,20 +1086,20 @@ int main(int argc, char* argv[]) {
             lay.addView(TextView(this).apply { text = label })
             return EditText(this).apply { setText(value); setSingleLine(true) }.also { lay.addView(it) }
         }
-        val fUrl = field("URL gói toolchain (.zip)", url())
-        val fFlags = field("Cờ biên dịch", flags())
-        val fTime = field("Giới hạn thời gian chạy (giây)", timeout().toString())
+        val fUrl = field("Toolchain package URL (.zip)", url())
+        val fFlags = field("Compiler flags", flags())
+        val fTime = field("Execution time limit (seconds)", timeout().toString())
         AlertDialog.Builder(this)
-            .setTitle("Cài đặt biên dịch")
+            .setTitle("Build settings")
             .setView(lay)
-            .setPositiveButton("Lưu") { _, _ ->
+            .setPositiveButton("Save") { _, _ ->
                 prefs.edit()
                     .putString("url", fUrl.text.toString().trim())
                     .putString("flags", fFlags.text.toString())
                     .putLong("timeout", fTime.text.toString().toLongOrNull()?.coerceIn(1, 3600) ?: 10L)
                     .apply()
             }
-            .setNegativeButton("Hủy", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -1129,10 +1108,10 @@ int main(int argc, char* argv[]) {
     private fun runProgram() {
         if (!Toolchain.isInstalled(this)) {
             AlertDialog.Builder(this)
-                .setTitle("Chưa có clang")
-                .setMessage("Tải trình biên dịch về máy ngay bây giờ? (một lần, cần Internet)")
-                .setPositiveButton("Tải") { _, _ -> installToolchain { runProgram() } }
-                .setNegativeButton("Hủy", null)
+                .setTitle("Clang is not installed")
+                .setMessage("Download the compiler now? (one-time download; Internet required)")
+                .setPositiveButton("Download") { _, _ -> installToolchain { runProgram() } }
+                .setNegativeButton("Cancel", null)
                 .show()
             return
         }
@@ -1143,7 +1122,7 @@ int main(int argc, char* argv[]) {
         val limit = timeout()
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
-            output.text = "APK này chưa có SDL3 (thiếu libSDL3.so). Hãy cài bản APK mới nhất.\n"
+            output.text = "This APK does not include SDL3 (libSDL3.so is missing). Install the latest APK.\n"
             return
         }
         output.text = ""
@@ -1184,9 +1163,9 @@ int main(int argc, char* argv[]) {
                     saveAndShowReport(report)
                 } else {
                     val warningCount = build.diagnostics.count { it.severity == "warning" }
-                    if (warningCount > 0) append("[Clang: $warningCount warning(s); xem output đầy đủ ở trên]\n")
+                    if (warningCount > 0) append("[Clang: $warningCount warning(s); see the full output above]\n")
                     if (sdl) {
-                        append("[Đang mở SDL3 trong tiến trình riêng :sdl. Thoát bằng Back; SDL_Log xem bằng logcat.]\n")
+                        append("[Starting SDL3 in the separate :sdl process. Press Back to exit; SDL_Log is available in logcat.]\n")
                         val marker = File(cacheDir, "ccc-sdl-${System.currentTimeMillis()}-${Thread.currentThread().id}.marker")
                         marker.delete()
                         runOnUiThread { launchSdl(bin, marker, build.crashRuntimeEnabled, build.command.logs()) }
@@ -1226,7 +1205,7 @@ int main(int argc, char* argv[]) {
                     stackTrace = App.stackTrace(e),
                 )
                 saveAndShowReport(report)
-                append("Lỗi: ${e.message}\n")
+                append("Error: ${e.message}\n")
             } finally {
                 busy = false
             }
@@ -1328,7 +1307,7 @@ int main(int argc, char* argv[]) {
                         "\nSDL_Log is written to Android logcat and may not be readable by CCC.",
                 ))
             } else {
-                append(if (reason == "back") "[SDL3 đã đóng bằng Back.]\n" else "[SDL3 kết thúc bình thường.]\n")
+                append(if (reason == "back") "[SDL3 closed with Back.]\n" else "[SDL3 exited normally.]\n")
             }
         }
     }

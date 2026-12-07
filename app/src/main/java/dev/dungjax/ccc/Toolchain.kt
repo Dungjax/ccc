@@ -29,13 +29,13 @@ object Toolchain {
         staging.deleteRecursively()
         staging.mkdirs()
 
-        log("Đang tải $url\n")
+        log("Downloading $url\n")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 20_000
         conn.readTimeout = 60_000
         conn.instanceFollowRedirects = true
         if (conn.responseCode != 200) {
-            throw IOException("HTTP ${conn.responseCode} khi tải toolchain (đã chạy workflow 'Toolchain' trên GitHub chưa?)")
+            throw IOException("HTTP ${conn.responseCode} while downloading the toolchain (have you run the GitHub 'Toolchain' workflow?)")
         }
         val total = conn.contentLengthLong
         var done = 0L
@@ -59,7 +59,7 @@ object Toolchain {
             }
         }
 
-        log("Đang giải nén...\n")
+        log("Extracting archive...\n")
         val stagingCanon = staging.canonicalPath + File.separator
         ZipFile(zip).use { zf ->
             val entries = zf.entries()
@@ -67,7 +67,7 @@ object Toolchain {
                 val e = entries.nextElement()
                 val target = File(staging, e.name)
                 if (!target.canonicalPath.startsWith(stagingCanon)) {
-                    throw IOException("Đường dẫn không hợp lệ trong zip: ${e.name}")
+                    throw IOException("Invalid path in ZIP archive: ${e.name}")
                 }
                 if (e.isDirectory) {
                     target.mkdirs()
@@ -82,11 +82,11 @@ object Toolchain {
         File(staging, "usr/bin").listFiles()?.forEach { it.setExecutable(true, false) }
         if (!File(staging, "usr/bin/clang").isFile) {
             staging.deleteRecursively()
-            throw IOException("Gói toolchain không có usr/bin/clang")
+            throw IOException("Toolchain archive does not contain usr/bin/clang")
         }
 
         root(ctx).deleteRecursively()
-        if (!staging.renameTo(root(ctx))) throw IOException("Không đổi tên được thư mục toolchain")
-        log("Cài xong toolchain.\n")
+        if (!staging.renameTo(root(ctx))) throw IOException("Could not rename the toolchain directory")
+        log("Toolchain installation complete.\n")
     }
 }
