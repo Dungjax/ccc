@@ -31,7 +31,7 @@ object Sdl {
         fun size(n: String) = File(dir, "SDL3/$n").length()
         val ver = File(dir, "VERSION").takeIf { it.isFile }?.readText()?.trim() ?: "?"
         return "[SDL3 $ver: ${headers.size} header, render=${size("SDL_render.h")}B log=${size("SDL_log.h")}B " +
-            "timer=${size("SDL_timer.h")}B" + (if (bad.isEmpty()) "" else ", LỖI: " + bad.joinToString()) + "]\n"
+            "timer=${size("SDL_timer.h")}B" + (if (bad.isEmpty()) "" else ", ERROR: " + bad.joinToString()) + "]\n"
     }
 
     private fun copyAssets(ctx: Context, path: String, dest: File, bad: MutableList<String>) {
