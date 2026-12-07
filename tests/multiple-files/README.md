@@ -4,7 +4,7 @@ This feature adds multi-select importing and an in-app tab strip. Each tab has a
 
 ## Device test checklist
 
-1. Use **Open files (multi-select)** and select two or more text/source files from Android Documents.
+1. Tap the folder icon beside the file tabs, choose **Open files (multi-select)**, and select two or more text/source files from Android Documents.
 2. Verify CCC opens each selected file as a separate tab and activates the last imported file.
 3. Tap an earlier tab and verify its own source is displayed; tap the other tabs and verify each source remains separate.
 4. Edit the first file, switch to the second file, edit it, then switch back. Both unsaved buffers should still contain their separate edits and show an unsaved marker.
@@ -12,10 +12,16 @@ This feature adds multi-select importing and an in-app tab strip. Each tab has a
 6. Open files with identical display names from different folders. CCC should create collision-safe names such as example_2.cpp rather than overwrite an existing project file.
 7. Press Back to background CCC, then return or recreate the Activity. Dirty documents should be saved and the previously open tabs restored.
 8. Long-press a dirty tab. **Save and close** should save its content before removing the tab; **Cancel** should keep it open.
-9. Use **Close current tab** in the menu as an alternative to long-press. CCC must keep at least one editor tab open.
-10. Open **Saved files** and choose a previously imported file. It should switch to the existing tab when already open, rather than creating a second tab or discarding its edits.
+9. Tap the folder icon and choose **Close current tab** as an alternative to long-press. CCC must keep at least one editor tab open.
+10. Tap the folder icon, open **Saved files**, and choose a previously imported file. It should switch to the existing tab when already open, rather than creating a second tab or discarding its edits.
 11. Export a file while it is active and verify the exported content matches that tab.
 12. Run a program from a selected tab and verify CCC compiles the active file.
+
+## Editor layout and file-menu checks
+
+13. Show the output panel by running a program, then type in the source editor. The output panel should hide automatically and the editor should expand; no Output button should be present.
+14. Tap the folder icon and verify it contains New file, Saved files, Open files, Export to device, and Close current tab.
+15. Verify those file-management actions are no longer duplicated in the three-dot menu, while Find & replace, Toolchain, Settings, SDL3, Clear output, and Reports remain available there.
 
 ## Scope
 
