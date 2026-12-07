@@ -606,11 +606,11 @@ int main(int argc, char* argv[]) {
         val extension = if (dot > 0) base.substring(dot) else ""
         var suffix = 2
         while (suffix < 10_000) {
-            val candidate = "$stem ($suffix)$extension"
+            val candidate = stem + "_" + suffix + extension
             if (available(candidate)) return candidate
             suffix++
         }
-        return "$stem-${System.currentTimeMillis()}$extension"
+        return stem + "-" + System.currentTimeMillis() + extension
     }
 
     private fun importExternalDocument(uri: Uri) {
