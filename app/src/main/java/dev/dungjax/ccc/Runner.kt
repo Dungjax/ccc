@@ -92,7 +92,7 @@ class Runner(private val ctx: Context) {
         }
         val crashEnabled = runtimeObject != null
         if (!crashEnabled) {
-            emit("[CCC: Không biên dịch được runtime ghi nhận crash; chương trình vẫn sẽ được biên dịch bình thường.\n")
+            emit("[CCC: Could not compile the crash-reporting runtime; the program will still be compiled normally.\n")
         }
 
         val extra = ArrayList<String>()
@@ -132,9 +132,9 @@ class Runner(private val ctx: Context) {
         val t0 = System.currentTimeMillis()
         val result = execute(cmd, null, 120, src.parentFile, emptyMap(), emit)
         val elapsed = System.currentTimeMillis() - t0
-        if (result.timedOut) emit("\n[Compiler timeout: quá 120 giây, đã dừng]\n")
-        if (result.manuallyStopped) emit("\n[Đã dừng biên dịch theo yêu cầu]\n")
-        if (result.launchError != null) emit("[Không khởi chạy được clang: ${result.launchError}]\n")
+        if (result.timedOut) emit("\n[Compiler timeout: timed out after 120 seconds and was stopped]\n")
+        if (result.manuallyStopped) emit("\n[Compilation stopped by user]\n")
+        if (result.launchError != null) emit("[Could not launch clang: ${result.launchError}]\n")
 
         val diagnostics = parseDiagnostics(result.stdout + "\n" + result.stderr)
         val errorCount = diagnostics.count { it.isError }
@@ -144,10 +144,10 @@ class Runner(private val ctx: Context) {
         }
         val binary = if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile) {
             out.setExecutable(true, false)
-            emit("[Biên dịch xong, $elapsed ms]\n")
+            emit("[Compilation succeeded, $elapsed ms]\n")
             out
         } else {
-            emit("[Biên dịch thất bại, mã ${result.exitCode ?: "không xác định"}]\n")
+            emit("[Compilation failed, exit code ${result.exitCode ?: "unknown"}]\n")
             null
         }
         return BuildOutcome(binary, result, diagnostics, elapsed, crashEnabled)
@@ -186,7 +186,7 @@ class Runner(private val ctx: Context) {
             }
             if (objectFile.isFile && objectFile.length() > 0L) return objectFile
 
-            emit("[CCC: Chuẩn bị runtime ghi nhận crash...\n")
+            emit("[CCC: Preparing the crash-reporting runtime...\n")
             val cmd = compilerBase(usr)
             cmd += listOf(
                 "-std=c++11",
@@ -201,20 +201,20 @@ class Runner(private val ctx: Context) {
             )
             val result = execute(cmd, null, 60, dir, emptyMap(), emit)
             if (result.exitCode == 0 && objectFile.isFile && objectFile.length() > 0L) {
-                emit("[CCC: Runtime ghi nhận crash đã sẵn sàng]\n")
+                emit("[CCC: Crash-reporting runtime is ready]\n")
                 return objectFile
             }
-            emit("[CCC: Runtime không khả dụng: ${result.stderr.ifBlank { result.stdout }.take(2000)}]\n")
+            emit("[CCC: Crash-reporting runtime unavailable: ${result.stderr.ifBlank { result.stdout }.take(2000)}]\n")
             objectFile.delete()
             return null
         } catch (e: Exception) {
-            emit("[CCC: Không thể chuẩn bị runtime crash: ${e.message}]\n")
+            emit("[CCC: Could not prepare the crash-reporting runtime: ${e.message}]\n")
             return null
         }
     }
 
     fun run(bin: File, stdin: String, timeoutSec: Long, emit: (String) -> Unit): RunOutcome {
-        emit("--- chạy ---\n")
+        emit("--- run ---\n")
         val markerFile = File(
             ctx.cacheDir,
             "ccc-run-${System.currentTimeMillis()}-${Thread.currentThread().id}.marker",
@@ -245,15 +245,15 @@ class Runner(private val ctx: Context) {
         }
 
         when (category) {
-            ErrorCategory.TIMEOUT -> emit("\n[Timeout: chương trình vượt quá giới hạn $timeoutSec giây và đã bị dừng]\n")
-            ErrorCategory.STOPPED -> emit("\n[Đã dừng chương trình theo yêu cầu]\n")
+            ErrorCategory.TIMEOUT -> emit("\n[Timeout: the program exceeded the $timeoutSec-second limit and was stopped]\n")
+            ErrorCategory.STOPPED -> emit("\n[Program stopped by user]\n")
             ErrorCategory.NATIVE_CRASH -> emit("\n[Native crash: ${signalName(marker?.signal ?: -1)}]\n")
             ErrorCategory.UNHANDLED_EXCEPTION -> emit("\n[Unhandled C++ exception: ${marker?.detail.orEmpty()}]\n")
             ErrorCategory.TERMINATE -> emit("\n[std::terminate(): ${marker?.detail.orEmpty()}]\n")
-            ErrorCategory.RUNTIME_ERROR -> emit("\n[Runtime error: mã thoát ${result.exitCode ?: "không xác định"}]\n")
+            ErrorCategory.RUNTIME_ERROR -> emit("\n[Runtime error: exit code ${result.exitCode ?: "unknown"}]\n")
             else -> Unit
         }
-        emit("[Kết thúc, mã ${result.exitCode ?: "không xác định"}, $elapsed ms]\n")
+        emit("[Finished, exit code ${result.exitCode ?: "unknown"}, $elapsed ms]\n")
         return RunOutcome(result, marker, category, elapsed)
     }
 
