@@ -222,7 +222,7 @@ int main(int argc, char* argv[]) {
         }
         errorStore.list().firstOrNull()?.let { showReport(it) }
         if (!Toolchain.isInstalled(this)) {
-            append("Clang is not installed. Tap the **Toolchain** button in the action bar to download it (requires an Internet connection; one-time setup).\n")
+            append("Clang is not installed. Tap the Toolchain button in the action bar to download it (requires an Internet connection; one-time setup).\n")
         }
     }
 
