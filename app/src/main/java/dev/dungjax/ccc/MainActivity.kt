@@ -728,6 +728,7 @@ int main(int argc, char* argv[]) {
                 Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 },
                 REQ_OPEN,
             )
@@ -760,25 +761,23 @@ int main(int argc, char* argv[]) {
     }
 
     private fun save() {
-        File(projects, currentName).writeText(editor.text.toString())
-        prefs.edit().putString("current", currentName).apply()
+        captureActiveDocument()
+        for (document in openDocuments) {
+            File(projects, document.name).writeText(document.content)
+            document.dirty = false
+        }
+        currentName = openDocuments.getOrNull(activeDocumentIndex)?.name ?: currentName
         dirty = false
+        prefs.edit()
+            .putString("current", currentName)
+            .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
+            .apply()
         updateLabel()
+        refreshTabs()
     }
 
     private fun load(name: String, text: String?) {
-        if (dirty) save()
-        currentName = name
-        val f = File(projects, name)
-        val content = text ?: if (f.isFile) f.readText() else TEMPLATE
-        editor.setText(content)
-        editor.setSelection(0)
-        if (text != null || !f.isFile) {
-            save()
-        }
-        dirty = false
-        updateLabel()
-        Highlighter.apply(editor.text)
+        openLocalDocument(safeName(name), text)
     }
 
     private fun askNewFile() {
@@ -1021,15 +1020,43 @@ int main(int argc, char* argv[]) {
             finishSdlRun(resultCode, data)
             return
         }
-        val uri: Uri = data?.data ?: return
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK || data == null) return
         try {
             when (requestCode) {
                 REQ_OPEN -> {
-                    val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-                    load(safeName(displayName(uri) ?: "opened.cpp"), text)
+                    val selected = ArrayList<Uri>()
+                    data.clipData?.let { clip ->
+                        for (i in 0 until clip.itemCount) {
+                            selected.add(clip.getItemAt(i).uri)
+                        }
+                    }
+                    if (selected.isEmpty()) data.data?.let { selected.add(it) }
+                    if (selected.isEmpty()) return
+
+                    var opened = 0
+                    val failures = ArrayList<String>()
+                    for (uri in selected.distinct()) {
+                        try {
+                            importExternalDocument(uri)
+                            opened++
+                        } catch (e: Exception) {
+                            failures += (displayName(uri) ?: uri.lastPathSegment.orEmpty()) + ": " + e.message
+                        }
+                    }
+                    if (opened > 0) {
+                        Toast.makeText(this, "Đã mở " + opened + " tệp trong CCC", Toast.LENGTH_SHORT).show()
+                    }
+                    if (failures.isNotEmpty()) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Không mở được " + failures.size + " tệp")
+                            .setMessage(failures.joinToString("\n").take(4000))
+                            .setPositiveButton("Đóng", null)
+                            .show()
+                    }
                 }
                 REQ_EXPORT -> {
+                    val uri = data.data ?: return
+                    captureActiveDocument()
                     contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
                         it.write(editor.text.toString())
                     }
@@ -1037,7 +1064,7 @@ int main(int argc, char* argv[]) {
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Lỗi: " + e.message, Toast.LENGTH_LONG).show()
         }
     }
 
