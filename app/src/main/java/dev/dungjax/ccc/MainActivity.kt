@@ -41,7 +41,9 @@ class MainActivity : Activity() {
     private lateinit var output: TextView
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
+    private lateinit var outputPanel: LinearLayout
     private lateinit var tabsScroll: HorizontalScrollView
+    private val actionButtons = mutableMapOf<Int, Button>()
     private lateinit var tabsContainer: LinearLayout
     private lateinit var reportActions: LinearLayout
     private lateinit var reportStatus: TextView
@@ -91,6 +93,7 @@ class MainActivity : Activity() {
         const val ID_FIND_REPLACE = 10
         const val ID_REPORTS = 11
         const val ID_CLOSE_TAB = 12
+        const val ID_OUTPUT = 13
         const val REQ_SDL = 3
         const val PREF_OPEN_FILES = "open_files"
         const val PENDING_SDL_PROGRAM = "pending_sdl_program"
@@ -219,7 +222,7 @@ int main(int argc, char* argv[]) {
         }
         errorStore.list().firstOrNull()?.let { showReport(it) }
         if (!Toolchain.isInstalled(this)) {
-            append("Clang is not installed. Open the ⋮ menu → \"Install toolchain\" to download it (requires an Internet connection; one-time setup).\n")
+            append("Clang is not installed. Tap the **Toolchain** button in the action bar to download it (requires an Internet connection; one-time setup).\n")
         }
     }
 
@@ -246,6 +249,7 @@ int main(int argc, char* argv[]) {
             addView(tabsContainer, ViewGroup.LayoutParams(-2, -2))
         }
         root.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(40)))
+        root.addView(actionBar(), LinearLayout.LayoutParams(-1, dp(42)))
 
         editor = EditText(this).apply {
             setBackgroundColor(Highlighter.BG)
@@ -262,6 +266,7 @@ int main(int argc, char* argv[]) {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     if (!suppressEditorChanges) {
+                        hideOutputPanel()
                         val document = openDocuments.getOrNull(activeDocumentIndex)
                         if (document != null) {
                             document.content = s?.toString().orEmpty()
@@ -355,10 +360,94 @@ int main(int argc, char* argv[]) {
                 setOnClickListener { latestReport?.let { copyReport(it) } }
             }, LinearLayout.LayoutParams(-2, dp(38)))
         }
-        root.addView(reportActions, LinearLayout.LayoutParams(-1, -2))
-        root.addView(outScroll, LinearLayout.LayoutParams(-1, 0, 2f))
+        outputPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF111111.toInt())
+            visibility = View.GONE
+            addView(reportActions, LinearLayout.LayoutParams(-1, -2))
+            addView(outScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        root.addView(outputPanel, LinearLayout.LayoutParams(-1, 0, 2f))
 
         setContentView(root)
+        refreshActionButtons()
+    }
+
+    private fun actionBar(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(3), dp(1), dp(3), dp(1))
+            setBackgroundColor(0xFF2D2D2D.toInt())
+        }
+        val actions = listOf(
+            ID_RUN to "▶ Run",
+            ID_NEW to "+ New",
+            ID_FILES to "Files",
+            ID_OPEN to "Open",
+            ID_EXPORT to "Export",
+            ID_FIND_REPLACE to "Find",
+            ID_CLOSE_TAB to "Close tab",
+            ID_TOOLCHAIN to "Toolchain",
+            ID_SETTINGS to "Settings",
+            ID_SDL_SAMPLE to "SDL3",
+            ID_CLEAR to "Clear",
+            ID_REPORTS to "Reports",
+            ID_OUTPUT to "Output",
+        )
+        for ((id, label) in actions) {
+            val button = Button(this).apply {
+                text = label
+                transformationMethod = null
+                textSize = 11f
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                minHeight = dp(40)
+                minimumHeight = dp(40)
+                setPadding(dp(7), 0, dp(7), 0)
+                contentDescription = when (id) {
+                    ID_RUN -> "Run or stop the current program"
+                    ID_FILES -> "Open saved files"
+                    ID_OPEN -> "Open one or more files"
+                    ID_OUTPUT -> "Show or hide program output"
+                    else -> label
+                }
+                setOnClickListener { performAction(id) }
+            }
+            actionButtons[id] = button
+            row.addView(
+                button,
+                LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(2) },
+            )
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            contentDescription = "Editor actions. Swipe horizontally to see more buttons."
+            setBackgroundColor(0xFF2D2D2D.toInt())
+            addView(row, ViewGroup.LayoutParams(-2, -2))
+        }
+    }
+
+    private fun refreshActionButtons() {
+        actionButtons[ID_RUN]?.text = if (busy) "■ Stop" else "▶ Run"
+        actionButtons[ID_OUTPUT]?.text =
+            if (::outputPanel.isInitialized && outputPanel.visibility == View.VISIBLE) "Hide output" else "Output"
+    }
+
+    private fun showOutputPanel() {
+        if (!::outputPanel.isInitialized) return
+        outputPanel.visibility = View.VISIBLE
+        refreshActionButtons()
+    }
+
+    private fun hideOutputPanel() {
+        if (!::outputPanel.isInitialized) return
+        outputPanel.visibility = View.GONE
+        refreshActionButtons()
+    }
+
+    private fun toggleOutputPanel() {
+        if (!::outputPanel.isInitialized) return
+        if (outputPanel.visibility == View.VISIBLE) hideOutputPanel() else showOutputPanel()
     }
 
     private fun symbolBar(): View {
@@ -604,6 +693,7 @@ int main(int argc, char* argv[]) {
 
     private fun append(s: String) {
         runOnUiThread {
+            showOutputPanel()
             output.append(s)
             val len = output.text.length
             if (len > MAX_OUTPUT) {
@@ -615,6 +705,7 @@ int main(int argc, char* argv[]) {
 
     private fun showReport(report: ErrorReport) {
         latestReport = report
+        showOutputPanel()
         if (::reportActions.isInitialized && ::reportStatus.isInitialized) {
             reportStatus.text = "${report.category.title}: ${report.program}"
             reportActions.visibility = View.VISIBLE
@@ -685,25 +776,15 @@ int main(int argc, char* argv[]) {
 
     // ---------------------------------------------------------------- Menu
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, ID_RUN, 0, "▶ Run").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, ID_NEW, 1, "New file")
-        menu.add(0, ID_FILES, 2, "Saved files")
-        menu.add(0, ID_OPEN, 3, "Open files (multi-select)")
-        menu.add(0, ID_EXPORT, 4, "Export to device")
-        menu.add(0, ID_FIND_REPLACE, 5, "Find & replace")
-        menu.add(0, ID_TOOLCHAIN, 6, "Install toolchain")
-        menu.add(0, ID_SETTINGS, 7, "Build settings")
-        menu.add(0, ID_SDL_SAMPLE, 8, "SDL3 sample (graphics)")
-        menu.add(0, ID_CLEAR, 9, "Clear output")
-        menu.add(0, ID_REPORTS, 10, "Recent error reports")
-        menu.add(0, ID_CLOSE_TAB, 11, "Close current tab")
-        return true
-    }
+    override fun onCreateOptionsMenu(menu: Menu): Boolean = false
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            ID_RUN -> if (busy) { runner.stop() } else { runProgram() }
+        return if (performAction(item.itemId)) true else super.onOptionsItemSelected(item)
+    }
+
+    private fun performAction(actionId: Int): Boolean {
+        when (actionId) {
+            ID_RUN -> if (busy) runner.stop() else runProgram()
             ID_NEW -> askNewFile()
             ID_FILES -> showFiles()
             ID_OPEN -> startActivityForResult(
@@ -726,10 +807,15 @@ int main(int argc, char* argv[]) {
             ID_TOOLCHAIN -> installToolchain()
             ID_SETTINGS -> showSettings()
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
-            ID_CLEAR -> { output.text = ""; reportActions.visibility = View.GONE }
+            ID_CLEAR -> {
+                output.text = ""
+                reportActions.visibility = View.GONE
+                showOutputPanel()
+            }
             ID_REPORTS -> showReportHistory()
             ID_CLOSE_TAB -> requestCloseDocument(activeDocumentIndex)
-            else -> return super.onOptionsItemSelected(item)
+            ID_OUTPUT -> toggleOutputPanel()
+            else -> return false
         }
         return true
     }
@@ -1065,13 +1151,20 @@ int main(int argc, char* argv[]) {
     private fun installToolchain(then: (() -> Unit)? = null) {
         if (busy) return
         busy = true
+        refreshActionButtons()
         thread {
             try {
                 Toolchain.install(this, url()) { append(it) }
-                busy = false
-                runOnUiThread { then?.invoke() }
+                runOnUiThread {
+                    busy = false
+                    refreshActionButtons()
+                    then?.invoke()
+                }
             } catch (e: Exception) {
-                busy = false
+                runOnUiThread {
+                    busy = false
+                    refreshActionButtons()
+                }
                 append("Toolchain installation failed: ${e.message}\n")
             }
         }
@@ -1123,11 +1216,14 @@ int main(int argc, char* argv[]) {
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
             output.text = "This APK does not include SDL3 (libSDL3.so is missing). Install the latest APK.\n"
+            showOutputPanel()
             return
         }
+        showOutputPanel()
         output.text = ""
         reportActions.visibility = View.GONE
         busy = true
+        refreshActionButtons()
         thread {
             try {
                 val build = runner.build(src, flags, sdl) { append(it) }
@@ -1207,7 +1303,10 @@ int main(int argc, char* argv[]) {
                 saveAndShowReport(report)
                 append("Error: ${e.message}\n")
             } finally {
-                busy = false
+                runOnUiThread {
+                    busy = false
+                    refreshActionButtons()
+                }
             }
         }
     }
