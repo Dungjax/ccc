@@ -27,7 +27,9 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var lineNumbers: LineNumberView
     private lateinit var output: TextView
     private lateinit var outScroll: ScrollView
+    private lateinit var outputPanel: LinearLayout
     private lateinit var stdinBox: EditText
     private lateinit var tabsScroll: HorizontalScrollView
     private lateinit var tabsContainer: LinearLayout
@@ -69,6 +72,7 @@ class MainActivity : Activity() {
     private val openDocuments = mutableListOf<OpenDocument>()
     private var activeDocumentIndex = 0
     private var suppressEditorChanges = false
+    private var outputSuppressed = false
 
     private var currentName = "main.cpp"
     private var dirty = false
@@ -245,7 +249,18 @@ int main(int argc, char* argv[]) {
             setBackgroundColor(0xFF252526.toInt())
             addView(tabsContainer, ViewGroup.LayoutParams(-2, -2))
         }
-        root.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(40)))
+        val tabsBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF252526.toInt())
+            addView(tabsScroll, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_folder)
+                contentDescription = "File management"
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener { showFileManagementMenu(this) }
+            }, LinearLayout.LayoutParams(dp(48), dp(40)))
+        }
+        root.addView(tabsBar, LinearLayout.LayoutParams(-1, dp(40)))
 
         editor = EditText(this).apply {
             setBackgroundColor(Highlighter.BG)
@@ -262,6 +277,7 @@ int main(int argc, char* argv[]) {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     if (!suppressEditorChanges) {
+                        hideOutputPanel()
                         val document = openDocuments.getOrNull(activeDocumentIndex)
                         if (document != null) {
                             document.content = s?.toString().orEmpty()
@@ -355,10 +371,39 @@ int main(int argc, char* argv[]) {
                 setOnClickListener { latestReport?.let { copyReport(it) } }
             }, LinearLayout.LayoutParams(-2, dp(38)))
         }
-        root.addView(reportActions, LinearLayout.LayoutParams(-1, -2))
-        root.addView(outScroll, LinearLayout.LayoutParams(-1, 0, 2f))
+        outputPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF111111.toInt())
+            visibility = View.GONE
+            addView(reportActions, LinearLayout.LayoutParams(-1, -2))
+            addView(outScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        root.addView(outputPanel, LinearLayout.LayoutParams(-1, 0, 2f))
 
         setContentView(root)
+    }
+
+    private fun showFileManagementMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(Menu.NONE, ID_NEW, 0, "New file")
+        popup.menu.add(Menu.NONE, ID_FILES, 1, "Saved files")
+        popup.menu.add(Menu.NONE, ID_OPEN, 2, "Open files (multi-select)")
+        popup.menu.add(Menu.NONE, ID_EXPORT, 3, "Export to device")
+        popup.menu.add(Menu.NONE, ID_CLOSE_TAB, 4, "Close current tab")
+        popup.setOnMenuItemClickListener { item -> performAction(item.itemId) }
+        popup.show()
+    }
+
+    private fun showOutputPanel() {
+        if (!::outputPanel.isInitialized) return
+        outputSuppressed = false
+        outputPanel.visibility = View.VISIBLE
+    }
+
+    private fun hideOutputPanel() {
+        if (!::outputPanel.isInitialized) return
+        outputSuppressed = true
+        outputPanel.visibility = View.GONE
     }
 
     private fun symbolBar(): View {
@@ -604,6 +649,7 @@ int main(int argc, char* argv[]) {
 
     private fun append(s: String) {
         runOnUiThread {
+            if (!outputSuppressed) showOutputPanel()
             output.append(s)
             val len = output.text.length
             if (len > MAX_OUTPUT) {
@@ -615,6 +661,7 @@ int main(int argc, char* argv[]) {
 
     private fun showReport(report: ErrorReport) {
         latestReport = report
+        showOutputPanel()
         if (::reportActions.isInitialized && ::reportStatus.isInitialized) {
             reportStatus.text = "${report.category.title}: ${report.program}"
             reportActions.visibility = View.VISIBLE
@@ -687,23 +734,22 @@ int main(int argc, char* argv[]) {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, ID_RUN, 0, "▶ Run").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, ID_NEW, 1, "New file")
-        menu.add(0, ID_FILES, 2, "Saved files")
-        menu.add(0, ID_OPEN, 3, "Open files (multi-select)")
-        menu.add(0, ID_EXPORT, 4, "Export to device")
-        menu.add(0, ID_FIND_REPLACE, 5, "Find & replace")
-        menu.add(0, ID_TOOLCHAIN, 6, "Install toolchain")
-        menu.add(0, ID_SETTINGS, 7, "Build settings")
-        menu.add(0, ID_SDL_SAMPLE, 8, "SDL3 sample (graphics)")
-        menu.add(0, ID_CLEAR, 9, "Clear output")
-        menu.add(0, ID_REPORTS, 10, "Recent error reports")
-        menu.add(0, ID_CLOSE_TAB, 11, "Close current tab")
+        menu.add(0, ID_FIND_REPLACE, 1, "Find & replace")
+        menu.add(0, ID_TOOLCHAIN, 2, "Install toolchain")
+        menu.add(0, ID_SETTINGS, 3, "Build settings")
+        menu.add(0, ID_SDL_SAMPLE, 4, "SDL3 sample (graphics)")
+        menu.add(0, ID_CLEAR, 5, "Clear output")
+        menu.add(0, ID_REPORTS, 6, "Recent error reports")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            ID_RUN -> if (busy) { runner.stop() } else { runProgram() }
+        return if (performAction(item.itemId)) true else super.onOptionsItemSelected(item)
+    }
+
+    private fun performAction(actionId: Int): Boolean {
+        when (actionId) {
+            ID_RUN -> if (busy) runner.stop() else runProgram()
             ID_NEW -> askNewFile()
             ID_FILES -> showFiles()
             ID_OPEN -> startActivityForResult(
@@ -726,10 +772,14 @@ int main(int argc, char* argv[]) {
             ID_TOOLCHAIN -> installToolchain()
             ID_SETTINGS -> showSettings()
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
-            ID_CLEAR -> { output.text = ""; reportActions.visibility = View.GONE }
+            ID_CLEAR -> {
+                output.text = ""
+                reportActions.visibility = View.GONE
+                showOutputPanel()
+            }
             ID_REPORTS -> showReportHistory()
             ID_CLOSE_TAB -> requestCloseDocument(activeDocumentIndex)
-            else -> return super.onOptionsItemSelected(item)
+            else -> return false
         }
         return true
     }
@@ -1123,8 +1173,10 @@ int main(int argc, char* argv[]) {
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
             output.text = "This APK does not include SDL3 (libSDL3.so is missing). Install the latest APK.\n"
+            showOutputPanel()
             return
         }
+        showOutputPanel()
         output.text = ""
         reportActions.visibility = View.GONE
         busy = true
