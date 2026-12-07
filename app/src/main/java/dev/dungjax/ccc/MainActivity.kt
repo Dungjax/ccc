@@ -1290,7 +1290,7 @@ int main(int argc, char* argv[]) {
                     val message = when {
                         build.command.timedOut -> "Clang exceeded its 120-second build limit."
                         build.command.manuallyStopped -> "Compilation was manually stopped."
-                        build.command.launchError != null -> "The build could not start: ${build.command.launchError}"
+                        build.command.launchError != null -> "Build problem: ${build.command.launchError}"
                         firstError != null -> "${errors} compile error(s), ${warnings} warning(s). ${firstError.message}"
                         build.command.exitCode == 0 -> "Clang exited normally but produced no executable."
                         else -> "Clang failed with exit code ${build.command.exitCode ?: "unknown"}."
