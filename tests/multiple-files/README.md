@@ -9,7 +9,7 @@ This feature adds multi-select importing and an in-app tab strip. Each tab has a
 3. Tap an earlier tab and verify its own source is displayed; tap the other tabs and verify each source remains separate.
 4. Edit the first file, switch to the second file, edit it, then switch back. Both unsaved buffers should still contain their separate edits and show an unsaved marker.
 5. Move the caret in one file, switch tabs and return. The caret position should be restored for that open tab.
-6. Open files with identical display names from different folders. CCC should create collision-safe names such as example (2).cpp rather than overwrite an existing project file.
+6. Open files with identical display names from different folders. CCC should create collision-safe names such as example_2.cpp rather than overwrite an existing project file.
 7. Press Back to background CCC, then return or recreate the Activity. Dirty documents should be saved and the previously open tabs restored.
 8. Long-press a dirty tab. **Lưu và đóng** should save its content before removing the tab; **Hủy** should keep it open.
 9. Use **Đóng tab hiện tại** in the menu as an alternative to long-press. CCC must keep at least one editor tab open.
