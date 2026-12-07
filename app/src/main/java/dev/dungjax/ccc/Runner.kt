@@ -92,13 +92,19 @@ class Runner(private val ctx: Context) {
         }
         val crashEnabled = runtimeObject != null
         if (!crashEnabled) {
-            emit("[CCC: Could not compile the crash-reporting runtime; the program will still be compiled normally.\n")
+            emit("[CCC: Could not compile the crash-reporting runtime; the program will still be compiled normally.]\n")
         }
 
         val extra = ArrayList<String>()
         val out: File
         if (sdl) {
-            emit(Sdl.ensureHeaders(ctx))
+            val headers = Sdl.ensureHeaders(ctx)
+            emit(headers.summary)
+            if (headers.errors.isNotEmpty()) {
+                val reason = "SDL3 headers could not be prepared: " + headers.errors.joinToString("; ")
+                emit("[Compilation not started: $reason]\n")
+                return BuildOutcome(null, CommandOutcome(null, "", "", launchError = reason), emptyList(), 0L, crashEnabled)
+            }
             val outDir = File(ctx.filesDir, "sdl").apply { mkdirs() }
             outDir.listFiles()?.forEach { it.delete() }
             out = File(outDir, "libapp" + System.currentTimeMillis() + ".so")
@@ -140,14 +146,18 @@ class Runner(private val ctx: Context) {
         val errorCount = diagnostics.count { it.isError }
         val warningCount = diagnostics.count { it.severity == "warning" }
         if (errorCount > 0 || warningCount > 0) {
-            emit("[Clang diagnostics: $errorCount error(s), $warningCount warning(s)]\\n")
+            emit("[Clang diagnostics: $errorCount error(s), $warningCount warning(s)]\n")
         }
         val binary = if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped && out.isFile) {
             out.setExecutable(true, false)
             emit("[Compilation succeeded, $elapsed ms]\n")
             out
         } else {
-            emit("[Compilation failed, exit code ${result.exitCode ?: "unknown"}]\n")
+            if (result.exitCode == 0 && !result.timedOut && !result.manuallyStopped) {
+                emit("[Compilation failed: Clang exited normally but did not produce ${out.name}]\n")
+            } else {
+                emit("[Compilation failed, exit code ${result.exitCode ?: "unknown"}]\n")
+            }
             null
         }
         return BuildOutcome(binary, result, diagnostics, elapsed, crashEnabled)
@@ -186,7 +196,7 @@ class Runner(private val ctx: Context) {
             }
             if (objectFile.isFile && objectFile.length() > 0L) return objectFile
 
-            emit("[CCC: Preparing the crash-reporting runtime...\n")
+            emit("[CCC: Preparing the crash-reporting runtime...]\n")
             val cmd = compilerBase(usr)
             cmd += listOf(
                 "-std=c++11",
@@ -214,6 +224,7 @@ class Runner(private val ctx: Context) {
     }
 
     fun run(bin: File, stdin: String, timeoutSec: Long, emit: (String) -> Unit): RunOutcome {
+        stopped = false
         emit("--- run ---\n")
         val markerFile = File(
             ctx.cacheDir,
@@ -250,7 +261,21 @@ class Runner(private val ctx: Context) {
             ErrorCategory.NATIVE_CRASH -> emit("\n[Native crash: ${signalName(marker?.signal ?: -1)}]\n")
             ErrorCategory.UNHANDLED_EXCEPTION -> emit("\n[Unhandled C++ exception: ${marker?.detail.orEmpty()}]\n")
             ErrorCategory.TERMINATE -> emit("\n[std::terminate(): ${marker?.detail.orEmpty()}]\n")
-            ErrorCategory.RUNTIME_ERROR -> emit("\n[Runtime error: exit code ${result.exitCode ?: "unknown"}]\n")
+            ErrorCategory.RUNTIME_ERROR -> {
+                val code = result.exitCode
+                if (result.launchError != null) {
+                    emit("\n[Could not start the program: ${result.launchError}]\n")
+                } else {
+                    emit("\n[Runtime error: exit code ${code ?: "unknown"}]\n")
+                    // The JVM reports death-by-signal as 128 + signal. Without a marker this is a
+                    // signal CCC does not hook (e.g. SIGKILL from the low-memory killer).
+                    if (code != null && code in 129..159) {
+                        val sig = code - 128
+                        emit("[The process was probably terminated by ${signalName(sig)}" +
+                            (if (sig == 9) ", possibly killed by Android because of memory pressure" else "") + "]\n")
+                    }
+                }
+            }
             else -> Unit
         }
         emit("[Finished, exit code ${result.exitCode ?: "unknown"}, $elapsed ms]\n")
@@ -265,7 +290,8 @@ class Runner(private val ctx: Context) {
         extraEnv: Map<String, String>,
         emit: (String) -> Unit,
     ): CommandOutcome {
-        stopped = false
+        // `stopped` is reset by build()/run(), not here, so a Stop pressed before this process
+        // starts (for example while the crash runtime is compiling) is not lost.
         val pb = ProcessBuilder(cmd).redirectErrorStream(false)
         dir?.let { pb.directory(it) }
         prepareEnv(pb, extraEnv)
@@ -275,6 +301,7 @@ class Runner(private val ctx: Context) {
             return CommandOutcome(null, "", "", launchError = e.message ?: e.javaClass.simpleName)
         }
         current = process
+        if (stopped) process.destroyForcibly()
 
         val stdout = StringBuilder()
         val stderr = StringBuilder()
@@ -283,13 +310,17 @@ class Runner(private val ctx: Context) {
         outReader.start()
         errReader.start()
 
-        try {
-            process.outputStream.use { stream ->
-                if (stdin != null) stream.write(stdin.toByteArray(Charsets.UTF_8))
+        // Written on a separate thread: a program that never reads stdin would otherwise block
+        // this thread once the pipe buffer fills, and the timeout below would never be reached.
+        Thread({
+            try {
+                process.outputStream.use { stream ->
+                    if (stdin != null) stream.write(stdin.toByteArray(Charsets.UTF_8))
+                }
+            } catch (_: java.io.IOException) {
+                // Programs that do not read stdin may close the pipe; execution continues normally.
             }
-        } catch (_: Exception) {
-            // Programs that do not read stdin may close the pipe; execution continues normally.
-        }
+        }, "ccc-stdin").apply { isDaemon = true }.start()
 
         val finished = try {
             process.waitFor(timeoutSec.coerceAtLeast(1L), TimeUnit.SECONDS)

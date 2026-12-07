@@ -79,6 +79,7 @@ class MainActivity : Activity() {
 
     private var currentName = "main.cpp"
     private var dirty = false
+    @Volatile
     private var busy = false
 
     private val projects: File get() = File(filesDir, "projects").apply { mkdirs() }
@@ -104,6 +105,7 @@ class MainActivity : Activity() {
         const val PENDING_SDL_MARKER = "pending_sdl_marker"
         const val PENDING_SDL_INSTRUMENTED = "pending_sdl_instrumented"
         const val MAX_OUTPUT = 200_000
+        const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
         const val TEMPLATE = """#include <iostream>
 #include <vector>
@@ -198,10 +200,16 @@ int main(int argc, char* argv[]) {
             .orEmpty()
         val names = (savedNames + currentName).distinct()
         openDocuments.clear()
+        val unreadable = ArrayList<String>()
         for (name in names) {
             val file = File(projects, name)
             if (file.isFile) {
-                openDocuments += OpenDocument(name, file.readText())
+                try {
+                    openDocuments += OpenDocument(name, file.readText())
+                } catch (e: java.io.IOException) {
+                    // Skip the unreadable file rather than failing the whole startup.
+                    unreadable += "$name: ${e.message}"
+                }
             } else if (name == currentName) {
                 openDocuments += OpenDocument(name, TEMPLATE, dirty = true)
             }
@@ -221,8 +229,14 @@ int main(int argc, char* argv[]) {
         // Read the legacy one-file crash log from older CCC builds, if present.
         val legacyCrash = File(filesDir, "crash.txt")
         if (legacyCrash.isFile) {
-            append("Crash log from an older version of CCC:\n" + legacyCrash.readText() + "\n")
+            try {
+                append("Crash log from an older version of CCC:\n" + legacyCrash.readText() + "\n")
+            } catch (_: java.io.IOException) {
+            }
             legacyCrash.delete()
+        }
+        if (unreadable.isNotEmpty()) {
+            append("Could not open these files (they were left untouched on disk):\n" + unreadable.joinToString("\n") + "\n")
         }
         errorStore.list().firstOrNull()?.let { showReport(it) }
         if (!Toolchain.isInstalled(this)) {
@@ -565,8 +579,14 @@ int main(int argc, char* argv[]) {
         if (index !in openDocuments.indices || openDocuments.size <= 1) return
         captureActiveDocument()
         val document = openDocuments[index]
-        // Closing a tab never discards source text: persist its latest buffer first.
-        File(projects, document.name).writeText(document.content)
+        // Closing a tab never discards source text: persist its latest buffer first, and keep the
+        // tab open if that fails.
+        try {
+            File(projects, document.name).writeText(document.content)
+        } catch (e: java.io.IOException) {
+            Toast.makeText(this, "Could not save ${document.name}, so it was left open: ${e.message}", Toast.LENGTH_LONG).show()
+            return
+        }
         val wasActive = index == activeDocumentIndex
         openDocuments.removeAt(index)
         if (index < activeDocumentIndex) activeDocumentIndex--
@@ -596,10 +616,10 @@ int main(int argc, char* argv[]) {
         if (existingIndex >= 0) {
             if (suppliedText != null) {
                 val document = openDocuments[existingIndex]
+                File(projects, name).writeText(suppliedText)
                 document.content = suppliedText
                 document.dirty = false
                 document.cursorPosition = 0
-                File(projects, name).writeText(suppliedText)
             }
             if (existingIndex != activeDocumentIndex) {
                 activateDocument(existingIndex)
@@ -618,10 +638,11 @@ int main(int argc, char* argv[]) {
 
         val file = File(projects, name)
         val content = suppliedText ?: if (file.isFile) file.readText() else TEMPLATE
+        // Imported files and new templates are copied into CCC's private project folder. Write
+        // before touching any state so a failed write leaves the open tabs unchanged.
+        if (suppliedText != null || !file.isFile) file.writeText(content)
         val document = OpenDocument(name, content)
         openDocuments += document
-        // Imported files and new templates are copied into CCC's private project folder.
-        if (suppliedText != null || !file.isFile) file.writeText(content)
 
         activeDocumentIndex = openDocuments.lastIndex
         currentName = document.name
@@ -661,8 +682,24 @@ int main(int argc, char* argv[]) {
     private fun importExternalDocument(uri: Uri) {
         val display = displayName(uri) ?: "opened.cpp"
         val name = uniqueImportedName(display)
-        val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        val stream = contentResolver.openInputStream(uri)
             ?: throw java.io.IOException("Could not read file $display")
+        val bytes = stream.use { input ->
+            // Bounded read: a huge or non-text file must not exhaust memory.
+            val buffer = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                buffer.write(chunk, 0, n)
+                if (buffer.size() > MAX_IMPORT_BYTES) {
+                    throw java.io.IOException("$display is larger than ${MAX_IMPORT_BYTES / 1024} KB")
+                }
+            }
+            buffer.toByteArray()
+        }
+        if (bytes.any { it == 0.toByte() }) throw java.io.IOException("$display does not look like a text file")
+        val text = String(bytes, Charsets.UTF_8)
         // Copy into app storage so tabs remain available after the picker permission ends.
         openLocalDocument(name, text)
     }
@@ -687,10 +724,17 @@ int main(int argc, char* argv[]) {
     }
 
     private fun saveAndShowReport(report: ErrorReport) {
-        val saved = try { errorStore.save(report) } catch (_: Exception) { report }
+        var saveFailure: String? = null
+        val saved = try {
+            errorStore.save(report)
+        } catch (e: Exception) {
+            saveFailure = e.message ?: e.javaClass.simpleName
+            report
+        }
         runOnUiThread {
             showReport(saved)
             append("\n[${saved.category.title}: ${saved.message}]\n")
+            if (saveFailure != null) append("[The report could not be saved to history: $saveFailure]\n")
         }
     }
 
@@ -810,23 +854,37 @@ int main(int argc, char* argv[]) {
         return n
     }
 
-    private fun save() {
+    /** Writes every open document. Returns false (after telling the user) if any write failed. */
+    private fun save(): Boolean {
         captureActiveDocument()
+        val failures = ArrayList<String>()
         for (document in openDocuments) {
-            File(projects, document.name).writeText(document.content)
-            document.dirty = false
+            try {
+                File(projects, document.name).writeText(document.content)
+                document.dirty = false
+            } catch (e: java.io.IOException) {
+                failures += "${document.name}: ${e.message}"
+            }
+        }
+        if (failures.isNotEmpty()) {
+            Toast.makeText(this, "Could not save " + failures.joinToString("; ").take(300), Toast.LENGTH_LONG).show()
         }
         currentName = openDocuments.getOrNull(activeDocumentIndex)?.name ?: currentName
-        dirty = false
+        dirty = openDocuments.getOrNull(activeDocumentIndex)?.dirty ?: false
         prefs.edit()
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
         refreshTabs()
+        return failures.isEmpty()
     }
 
     private fun load(name: String, text: String?) {
-        openLocalDocument(safeName(name), text)
+        try {
+            openLocalDocument(safeName(name), text)
+        } catch (e: java.io.IOException) {
+            Toast.makeText(this, "Could not open $name: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun askNewFile() {
@@ -1106,14 +1164,14 @@ int main(int argc, char* argv[]) {
                 REQ_EXPORT -> {
                     val uri = data.data ?: return
                     captureActiveDocument()
-                    contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
-                        it.write(editor.text.toString())
-                    }
+                    val out = contentResolver.openOutputStream(uri, "wt")
+                        ?: throw java.io.IOException("The selected location could not be opened for writing")
+                    out.bufferedWriter().use { it.write(editor.text.toString()) }
                     Toast.makeText(this, "File exported.", Toast.LENGTH_SHORT).show()
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Error: " + e.message, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Error: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1133,14 +1191,16 @@ int main(int argc, char* argv[]) {
         if (busy) return
         busy = true
         thread {
+            var installed = false
             try {
                 Toolchain.install(this, url()) { append(it) }
-                busy = false
-                runOnUiThread { then?.invoke() }
+                installed = true
             } catch (e: Exception) {
+                append("Toolchain installation failed: ${e.message ?: e.javaClass.simpleName}\n")
+            } finally {
                 busy = false
-                append("Toolchain installation failed: ${e.message}\n")
             }
+            if (installed) runOnUiThread { then?.invoke() }
         }
     }
 
@@ -1160,11 +1220,28 @@ int main(int argc, char* argv[]) {
             .setTitle("Build settings")
             .setView(lay)
             .setPositiveButton("Save") { _, _ ->
-                prefs.edit()
-                    .putString("url", fUrl.text.toString().trim())
-                    .putString("flags", fFlags.text.toString())
-                    .putLong("timeout", fTime.text.toString().toLongOrNull()?.coerceIn(1, 3600) ?: 10L)
-                    .apply()
+                val newUrl = fUrl.text.toString().trim().ifEmpty { Toolchain.DEFAULT_URL }
+                val newTimeout = fTime.text.toString().trim().toLongOrNull()?.takeIf { it in 1..3600 }
+                val problems = ArrayList<String>()
+                val prefEditor = prefs.edit().putString("flags", fFlags.text.toString())
+                if (newUrl.startsWith("https://") || newUrl.startsWith("http://")) {
+                    prefEditor.putString("url", newUrl)
+                } else {
+                    problems += "toolchain URL must start with https://"
+                }
+                if (newTimeout != null) {
+                    prefEditor.putLong("timeout", newTimeout)
+                } else {
+                    problems += "time limit must be a whole number from 1 to 3600"
+                }
+                prefEditor.apply()
+                if (problems.isNotEmpty()) {
+                    Toast.makeText(
+                        this,
+                        "Saved, but kept the previous value: " + problems.joinToString("; "),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1182,7 +1259,7 @@ int main(int argc, char* argv[]) {
                 .show()
             return
         }
-        save()
+        if (!save()) return
         val src = File(projects, currentName)
         val stdin = stdinBox.text.toString()
         val flags = flags()
@@ -1213,8 +1290,9 @@ int main(int argc, char* argv[]) {
                     val message = when {
                         build.command.timedOut -> "Clang exceeded its 120-second build limit."
                         build.command.manuallyStopped -> "Compilation was manually stopped."
-                        build.command.launchError != null -> "Could not start Clang: ${build.command.launchError}"
+                        build.command.launchError != null -> "The build could not start: ${build.command.launchError}"
                         firstError != null -> "${errors} compile error(s), ${warnings} warning(s). ${firstError.message}"
+                        build.command.exitCode == 0 -> "Clang exited normally but produced no executable."
                         else -> "Clang failed with exit code ${build.command.exitCode ?: "unknown"}."
                     }
                     val diagnostics = build.diagnostics.joinToString("\n") {
@@ -1248,7 +1326,8 @@ int main(int argc, char* argv[]) {
                                 ErrorCategory.TERMINATE -> run.marker?.detail ?: "std::terminate() was called."
                                 ErrorCategory.TIMEOUT -> "The program exceeded the configured ${limit}-second execution limit."
                                 ErrorCategory.STOPPED -> "The program was stopped by the user."
-                                else -> "Program exited with status ${run.command.exitCode ?: "unknown"}."
+                                else -> run.command.launchError?.let { "The program could not be started: $it" }
+                                    ?: "Program exited with status ${run.command.exitCode ?: "unknown"}."
                             }
                             val report = ErrorReportStore.newReport(
                                 context = this,
@@ -1274,7 +1353,7 @@ int main(int argc, char* argv[]) {
                     stackTrace = App.stackTrace(e),
                 )
                 saveAndShowReport(report)
-                append("Error: ${e.message}\n")
+                append("Error: ${e.message ?: e.javaClass.simpleName}\n")
             } finally {
                 busy = false
             }
@@ -1342,12 +1421,14 @@ int main(int argc, char* argv[]) {
             val category = when (marker.kind) {
                 "UNHANDLED_EXCEPTION" -> ErrorCategory.UNHANDLED_EXCEPTION
                 "TERMINATE" -> ErrorCategory.TERMINATE
+                "LOAD_ERROR" -> ErrorCategory.RUNTIME_ERROR
                 "SIGNAL" -> ErrorCategory.NATIVE_CRASH
                 else -> ErrorCategory.NATIVE_CRASH
             }
             val message = when (category) {
                 ErrorCategory.UNHANDLED_EXCEPTION -> "Uncaught C++ exception in SDL process: ${marker.detail}"
                 ErrorCategory.TERMINATE -> marker.detail
+                ErrorCategory.RUNTIME_ERROR -> "The program's shared library could not be loaded: ${marker.detail}"
                 else -> "SDL process received ${signalName(marker.signal ?: -1)}."
             }
             saveAndShowReport(ErrorReportStore.newReport(

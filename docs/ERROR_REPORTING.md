@@ -62,6 +62,19 @@ The terminate handler is **not** a signal handler. It uses C++ exception support
 
 A signal report is not a recovery mechanism. Once native code has violated memory or process invariants, CCC does not resume it. Android's debuggerd is allowed to create a tombstone from the re-raised fatal signal, but CCC does not assume that its app sandbox can read that tombstone. Debug symbols and frame pointers are requested for user builds when the crash helper is available; actual symbolization still depends on Android's tombstone tooling and retained symbols.
 
+## Failures in CCC itself
+
+These are reported in the output panel (and, where noted, as reports) instead of crashing CCC or failing silently:
+
+- **Saving source files:** a failed write (for example, storage full) shows a message, keeps the tab dirty and keeps the tab open on close. Run is cancelled rather than compiling a stale file on disk.
+- **Startup:** one unreadable saved file is skipped and listed in the output panel; it no longer aborts startup.
+- **Importing:** files over 2 MB or containing NUL bytes are rejected with a message.
+- **Toolchain install:** the URL scheme is validated, free space and download completeness are checked, network/ZIP errors get plain-language messages, temporary files are always removed, and the previous toolchain is restored if the swap fails.
+- **Stop button:** a stop requested during crash-runtime or SDL setup is honoured; stdin is fed from its own thread so a program that never reads it still reaches the timeout.
+- **Signals without a marker:** exit codes 129-159 are annotated as probable signal termination (for example SIGKILL from the low-memory killer).
+- **SDL library load failures** are recorded in the shared marker as `LOAD_ERROR` and reported as a runtime error instead of "SDL3 exited normally".
+- **Report history:** a report that cannot be stored is still shown, with a note; stale `.tmp` files are cleaned up.
+
 ## Tests
 
 Host-side tests are run by `scripts/test_crash_runtime.sh` in CI. They compile and execute the helper on Linux, check the marker protocol for the requested signals, test exception/terminate behavior, exercise Clang-compatible diagnostic output and confirm that a timeout is not mistaken for a handled native signal.

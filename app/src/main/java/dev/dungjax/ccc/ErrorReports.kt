@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,8 +62,12 @@ data class ErrorReport(
 class ErrorReportStore(context: Context) {
     private val directory = File(context.applicationContext.filesDir, "error-reports")
 
+    /** Persists [report]. Throws [IOException] if it cannot be written; callers decide how to surface that. */
+    @Throws(IOException::class)
     fun save(report: ErrorReport): ErrorReport {
-        directory.mkdirs()
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw IOException("Could not create ${directory.path}")
+        }
         val bounded = report.copy(
             logs = report.logs.takeLast(MAX_LOG_CHARS),
             stackTrace = report.stackTrace.takeLast(MAX_STACK_CHARS),
@@ -82,12 +87,15 @@ class ErrorReportStore(context: Context) {
 
         val target = File(directory, "${bounded.id}.json")
         val temporary = File(directory, "${bounded.id}.tmp")
-        temporary.writeText(json.toString(2), Charsets.UTF_8)
-        if (!temporary.renameTo(target)) {
-            temporary.copyTo(target, overwrite = true)
+        try {
+            temporary.writeText(json.toString(2), Charsets.UTF_8)
+            if (!temporary.renameTo(target)) temporary.copyTo(target, overwrite = true)
+        } finally {
+            // Never leave a half-written temp file behind (no-op after a successful rename).
             temporary.delete()
         }
-        cleanup()
+        // The report is already stored; a housekeeping failure must not make the save look failed.
+        runCatching { cleanup() }
         return bounded
     }
 
@@ -131,15 +139,19 @@ class ErrorReportStore(context: Context) {
     }
 
     fun cleanup() {
-        val files = directory.listFiles()
-            ?.filter { it.isFile && it.extension == "json" }
-            ?.sortedBy { it.lastModified() }
-            ?: return
+        val all = directory.listFiles() ?: return
         val now = System.currentTimeMillis()
+        // Temp files left by a save that was interrupted. Recent ones may belong to a save that is
+        // still running in the other CCC process, so only old ones are removed.
+        all.filter { it.isFile && it.extension == "tmp" && now - it.lastModified() > STALE_TMP_MILLIS }
+            .forEach { it.delete() }
+        val files = all
+            .filter { it.isFile && it.extension == "json" }
+            .sortedBy { it.lastModified() }
         var total = files.sumOf { it.length() }
-        for (file in files) {
+        for ((index, file) in files.withIndex()) {
             val expired = now - file.lastModified() > MAX_AGE_MILLIS
-            val overCount = files.size - (files.indexOf(file)) > MAX_REPORTS
+            val overCount = files.size - index > MAX_REPORTS
             val overBytes = total > MAX_TOTAL_BYTES
             if (expired || overCount || overBytes) {
                 total -= file.length()
@@ -151,6 +163,7 @@ class ErrorReportStore(context: Context) {
     companion object {
         private const val MAX_REPORTS = 40
         private const val MAX_TOTAL_BYTES = 8L * 1024L * 1024L
+        private const val STALE_TMP_MILLIS = 10L * 60L * 1000L
         private const val MAX_AGE_MILLIS = 30L * 24L * 60L * 60L * 1000L
         private const val MAX_LOG_CHARS = 1024 * 1024
         private const val MAX_STACK_CHARS = 32 * 1024
@@ -230,6 +243,9 @@ fun signalName(signal: Int): String = when (signal) {
     6 -> "SIGABRT"
     7 -> "SIGBUS"
     8 -> "SIGFPE"
+    9 -> "SIGKILL"
+    13 -> "SIGPIPE"
+    15 -> "SIGTERM"
     11 -> "SIGSEGV"
     else -> "signal $signal"
 }
