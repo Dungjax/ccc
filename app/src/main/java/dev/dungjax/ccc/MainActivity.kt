@@ -8,8 +8,10 @@ import android.content.ClipboardManager
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,6 +25,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -72,7 +75,6 @@ class MainActivity : Activity() {
     private val openDocuments = mutableListOf<OpenDocument>()
     private var activeDocumentIndex = 0
     private var suppressEditorChanges = false
-    private var outputSuppressed = false
 
     private var currentName = "main.cpp"
     private var dirty = false
@@ -277,7 +279,6 @@ int main(int argc, char* argv[]) {
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     if (!suppressEditorChanges) {
-                        hideOutputPanel()
                         val document = openDocuments.getOrNull(activeDocumentIndex)
                         if (document != null) {
                             document.content = s?.toString().orEmpty()
@@ -381,6 +382,29 @@ int main(int argc, char* argv[]) {
         root.addView(outputPanel, LinearLayout.LayoutParams(-1, 0, 2f))
 
         setContentView(root)
+        installKeyboardVisibilityListener(root)
+    }
+
+    private fun installKeyboardVisibilityListener(root: View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.setOnApplyWindowInsetsListener { _, insets ->
+                updateOutputForKeyboard(insets.isVisible(WindowInsets.Type.ime()))
+                insets
+            }
+            root.requestApplyInsets()
+        } else {
+            val visibleFrame = Rect()
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                root.getWindowVisibleDisplayFrame(visibleFrame)
+                val obscuredHeight = root.rootView.height - visibleFrame.bottom
+                updateOutputForKeyboard(obscuredHeight > dp(150))
+            }
+        }
+    }
+
+    private fun updateOutputForKeyboard(keyboardVisible: Boolean) {
+        if (!::outputPanel.isInitialized) return
+        outputPanel.visibility = if (keyboardVisible) View.GONE else View.VISIBLE
     }
 
     private fun showFileManagementMenu(anchor: View) {
@@ -392,18 +416,6 @@ int main(int argc, char* argv[]) {
         popup.menu.add(Menu.NONE, ID_CLOSE_TAB, 4, "Close current tab")
         popup.setOnMenuItemClickListener { item -> performAction(item.itemId) }
         popup.show()
-    }
-
-    private fun showOutputPanel() {
-        if (!::outputPanel.isInitialized) return
-        outputSuppressed = false
-        outputPanel.visibility = View.VISIBLE
-    }
-
-    private fun hideOutputPanel() {
-        if (!::outputPanel.isInitialized) return
-        outputSuppressed = true
-        outputPanel.visibility = View.GONE
     }
 
     private fun symbolBar(): View {
@@ -649,7 +661,6 @@ int main(int argc, char* argv[]) {
 
     private fun append(s: String) {
         runOnUiThread {
-            if (!outputSuppressed) showOutputPanel()
             output.append(s)
             val len = output.text.length
             if (len > MAX_OUTPUT) {
@@ -661,7 +672,6 @@ int main(int argc, char* argv[]) {
 
     private fun showReport(report: ErrorReport) {
         latestReport = report
-        showOutputPanel()
         if (::reportActions.isInitialized && ::reportStatus.isInitialized) {
             reportStatus.text = "${report.category.title}: ${report.program}"
             reportActions.visibility = View.VISIBLE
@@ -775,7 +785,6 @@ int main(int argc, char* argv[]) {
             ID_CLEAR -> {
                 output.text = ""
                 reportActions.visibility = View.GONE
-                showOutputPanel()
             }
             ID_REPORTS -> showReportHistory()
             ID_CLOSE_TAB -> requestCloseDocument(activeDocumentIndex)
@@ -1173,10 +1182,8 @@ int main(int argc, char* argv[]) {
         val sdl = Sdl.isSdlSource(editor.text.toString())
         if (sdl && !Sdl.hasLib(this)) {
             output.text = "This APK does not include SDL3 (libSDL3.so is missing). Install the latest APK.\n"
-            showOutputPanel()
             return
         }
-        showOutputPanel()
         output.text = ""
         reportActions.visibility = View.GONE
         busy = true
