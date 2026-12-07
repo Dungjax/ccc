@@ -109,13 +109,6 @@ class Runner(private val ctx: Context) {
             outDir.listFiles()?.forEach { it.delete() }
             out = File(outDir, "libapp" + System.currentTimeMillis() + ".so")
             extra += listOf("-shared", "-fPIC", "-isystem", Sdl.includeDir(ctx).path)
-            // SDL3 no longer includes SDL_main.h from SDL.h. Without it, main() is not renamed to
-            // SDL_main and Android cannot start the program, so add it when the source did not.
-            val srcText = runCatching { src.readText() }.getOrDefault("")
-            if (!Regex("""SDL_main\.h|SDL_MAIN_HANDLED|SDL_MAIN_USE_CALLBACKS""").containsMatchIn(srcText)) {
-                extra += listOf("-include", "SDL3/SDL_main.h")
-                emit("[CCC: added #include <SDL3/SDL_main.h> automatically so Android can find SDL_main]\n")
-            }
         } else {
             val outDir = File(ctx.filesDir, "build").apply { mkdirs() }
             out = File(outDir, src.nameWithoutExtension.ifEmpty { "a" } + ".out")
