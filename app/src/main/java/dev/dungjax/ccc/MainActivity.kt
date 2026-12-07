@@ -453,7 +453,7 @@ int main(int argc, char* argv[]) {
             }
             tabsContainer.addView(
                 tab,
-                LinearLayout.LayoutParams(-2, -1).apply { marginEnd = dp(2) },
+                LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(2) },
             )
         }
         if (openDocuments.isNotEmpty()) {
