@@ -42,7 +42,7 @@ The terminate handler is **not** a signal handler. It uses C++ exception support
 - Diagnostic lines matching Clang's `file:line:column: severity: message` format are parsed. Error/fatal-error, warning and note severities remain distinct.
 - Compiler output is retained as raw stdout/stderr in the report in addition to parsed diagnostics. Extremely large streams are bounded to protect app memory and output storage.
 - Reports include category, timestamp, source filename, stage, message, exit code/signal when known, Android release/API, device manufacturer/model, ABI list and captured logs.
-- Reports are kept in `filesDir/error-reports`. Automatic retention removes reports older than 30 days and bounds the collection to 40 reports / 8 MiB. Each report can be reviewed, copied or deleted from the CCC menu.
+- Reports are kept in `filesDir/error-reports`. Automatic retention removes reports older than 30 days and bounds the collection to 40 reports / 8 MiB. Each report can be reviewed, copied or deleted from the **Reports** action-bar button.
 - Java/Kotlin uncaught exceptions in either Android process are written to the same report history before the previous platform uncaught-exception handler is invoked.
 
 ## What CCC can and cannot detect
