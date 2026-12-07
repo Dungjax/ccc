@@ -245,6 +245,18 @@ int main(int argc, char* argv[]) {
         }
         root.addView(fileLabel, LinearLayout.LayoutParams(-1, -2))
 
+        tabsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setBackgroundColor(0xFF252526.toInt())
+        }
+        tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(0xFF252526.toInt())
+            addView(tabsContainer, ViewGroup.LayoutParams(-2, -2))
+        }
+        root.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(40)))
+
         editor = EditText(this).apply {
             setBackgroundColor(Highlighter.BG)
             setTextColor(Highlighter.FG)
@@ -259,7 +271,22 @@ int main(int argc, char* argv[]) {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    dirty = true
+                    if (!suppressEditorChanges) {
+                        val document = openDocuments.getOrNull(activeDocumentIndex)
+                        if (document != null) {
+                            document.content = s?.toString().orEmpty()
+                            document.cursorPosition = editor.selectionStart.coerceAtLeast(0)
+                            if (!document.dirty) {
+                                document.dirty = true
+                                dirty = true
+                                updateLabel()
+                                refreshTabs()
+                            }
+                        } else {
+                            dirty = true
+                            updateLabel()
+                        }
+                    }
                     if (::lineNumbers.isInitialized) lineNumbers.updateLineCount(s)
                     uiHandler.removeCallbacks(highlightTask)
                     uiHandler.postDelayed(highlightTask, 200)
