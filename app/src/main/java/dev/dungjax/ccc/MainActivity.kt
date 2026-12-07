@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private lateinit var outScroll: ScrollView
     private lateinit var stdinBox: EditText
     private lateinit var fileLabel: TextView
+    private lateinit var tabsScroll: HorizontalScrollView
+    private lateinit var tabsContainer: LinearLayout
     private lateinit var reportActions: LinearLayout
     private lateinit var reportStatus: TextView
     private lateinit var prefs: SharedPreferences
@@ -57,6 +59,17 @@ class MainActivity : Activity() {
     private val runner by lazy { Runner(this) }
     private val uiHandler = Handler(Looper.getMainLooper())
     private val highlightTask = Runnable { Highlighter.apply(editor.text) }
+
+    private data class OpenDocument(
+        val name: String,
+        var content: String,
+        var dirty: Boolean = false,
+        var cursorPosition: Int = 0,
+    )
+
+    private val openDocuments = mutableListOf<OpenDocument>()
+    private var activeDocumentIndex = 0
+    private var suppressEditorChanges = false
 
     private var currentName = "main.cpp"
     private var dirty = false
@@ -78,7 +91,9 @@ class MainActivity : Activity() {
         const val ID_SDL_SAMPLE = 9
         const val ID_FIND_REPLACE = 10
         const val ID_REPORTS = 11
+        const val ID_CLOSE_TAB = 12
         const val REQ_SDL = 3
+        const val PREF_OPEN_FILES = "open_files"
         const val PENDING_SDL_PROGRAM = "pending_sdl_program"
         const val PENDING_SDL_MARKER = "pending_sdl_marker"
         const val PENDING_SDL_INSTRUMENTED = "pending_sdl_instrumented"
@@ -170,11 +185,32 @@ int main(int argc, char* argv[]) {
         errorStore.cleanup()
         buildUi()
 
-        currentName = prefs.getString("current", "main.cpp") ?: "main.cpp"
-        val f = File(projects, currentName)
-        editor.setText(if (f.isFile) f.readText() else TEMPLATE)
-        dirty = !f.isFile
+        currentName = safeName(prefs.getString("current", "main.cpp") ?: "main.cpp")
+        val savedNames = prefs.getStringSet(PREF_OPEN_FILES, null)
+            ?.map { safeName(it) }
+            ?.distinct()
+            .orEmpty()
+        val names = (savedNames + currentName).distinct()
+        openDocuments.clear()
+        for (name in names) {
+            val file = File(projects, name)
+            if (file.isFile) {
+                openDocuments += OpenDocument(name, file.readText())
+            } else if (name == currentName) {
+                openDocuments += OpenDocument(name, TEMPLATE, dirty = true)
+            }
+        }
+        if (openDocuments.isEmpty()) {
+            openDocuments += OpenDocument(currentName, TEMPLATE, dirty = true)
+        }
+        activeDocumentIndex = openDocuments.indexOfFirst { it.name == currentName }.let { if (it >= 0) it else 0 }
+        currentName = openDocuments[activeDocumentIndex].name
+        dirty = openDocuments[activeDocumentIndex].dirty
+        suppressEditorChanges = true
+        editor.setText(openDocuments[activeDocumentIndex].content)
+        suppressEditorChanges = false
         updateLabel()
+        refreshTabs()
         Highlighter.apply(editor.text)
 
         // Read the legacy one-file crash log from older CCC builds, if present.
@@ -210,6 +246,18 @@ int main(int argc, char* argv[]) {
         }
         root.addView(fileLabel, LinearLayout.LayoutParams(-1, -2))
 
+        tabsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setBackgroundColor(0xFF252526.toInt())
+        }
+        tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(0xFF252526.toInt())
+            addView(tabsContainer, ViewGroup.LayoutParams(-2, -2))
+        }
+        root.addView(tabsScroll, LinearLayout.LayoutParams(-1, dp(40)))
+
         editor = EditText(this).apply {
             setBackgroundColor(Highlighter.BG)
             setTextColor(Highlighter.FG)
@@ -224,7 +272,22 @@ int main(int argc, char* argv[]) {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    dirty = true
+                    if (!suppressEditorChanges) {
+                        val document = openDocuments.getOrNull(activeDocumentIndex)
+                        if (document != null) {
+                            document.content = s?.toString().orEmpty()
+                            document.cursorPosition = editor.selectionStart.coerceAtLeast(0)
+                            if (!document.dirty) {
+                                document.dirty = true
+                                dirty = true
+                                updateLabel()
+                                refreshTabs()
+                            }
+                        } else {
+                            dirty = true
+                            updateLabel()
+                        }
+                    }
                     if (::lineNumbers.isInitialized) lineNumbers.updateLineCount(s)
                     uiHandler.removeCallbacks(highlightTask)
                     uiHandler.postDelayed(highlightTask, 200)
@@ -361,6 +424,204 @@ int main(int argc, char* argv[]) {
         fileLabel.text = currentName + if (dirty) " •" else ""
     }
 
+    private fun captureActiveDocument() {
+        val document = openDocuments.getOrNull(activeDocumentIndex) ?: return
+        document.content = editor.text.toString()
+        document.dirty = dirty
+        document.cursorPosition = editor.selectionStart.coerceIn(0, document.content.length)
+    }
+
+    private fun refreshTabs() {
+        if (!::tabsContainer.isInitialized) return
+        tabsContainer.removeAllViews()
+        openDocuments.forEachIndexed { index, document ->
+            val selected = index == activeDocumentIndex
+            val tab = TextView(this).apply {
+                text = document.name + if (document.dirty) " •" else ""
+                setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xFFB8B8B8.toInt())
+                setBackgroundColor(if (selected) 0xFF3C3C3C.toInt() else 0xFF252526.toInt())
+                typeface = Typeface.MONOSPACE
+                textSize = 12f
+                maxLines = 1
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                contentDescription = document.name + if (document.dirty) ", unsaved changes" else ""
+                setOnClickListener { activateDocument(index) }
+                setOnLongClickListener {
+                    requestCloseDocument(index)
+                    true
+                }
+            }
+            tabsContainer.addView(
+                tab,
+                LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(2) },
+            )
+        }
+        if (openDocuments.isNotEmpty()) {
+            tabsScroll.post {
+                tabsContainer.getChildAt(activeDocumentIndex)?.let { selected ->
+                    val left = selected.left
+                    val right = selected.right
+                    val visibleLeft = tabsScroll.scrollX
+                    val visibleRight = visibleLeft + tabsScroll.width
+                    when {
+                        left < visibleLeft -> tabsScroll.smoothScrollTo(left, 0)
+                        right > visibleRight -> tabsScroll.smoothScrollTo(right - tabsScroll.width, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun activateDocument(index: Int) {
+        if (index !in openDocuments.indices || index == activeDocumentIndex) return
+        captureActiveDocument()
+        activeDocumentIndex = index
+        val document = openDocuments[index]
+        currentName = document.name
+        dirty = document.dirty
+        suppressEditorChanges = true
+        editor.setText(document.content)
+        editor.setSelection(document.cursorPosition.coerceIn(0, editor.text.length))
+        suppressEditorChanges = false
+        prefs.edit()
+            .putString("current", currentName)
+            .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
+            .apply()
+        updateLabel()
+        refreshTabs()
+        Highlighter.apply(editor.text)
+        lineNumbers.updateLineCount(editor.text)
+    }
+
+    private fun requestCloseDocument(index: Int) {
+        if (index !in openDocuments.indices) return
+        if (openDocuments.size == 1) {
+            Toast.makeText(this, "Ít nhất một tệp phải được mở", Toast.LENGTH_SHORT).show()
+            return
+        }
+        captureActiveDocument()
+        val document = openDocuments[index]
+        if (document.dirty) {
+            AlertDialog.Builder(this)
+                .setTitle("Đóng " + document.name + "?")
+                .setMessage("Tệp có thay đổi chưa lưu. CCC sẽ lưu tệp trước khi đóng tab.")
+                .setPositiveButton("Lưu và đóng") { _, _ -> closeDocumentNow(index) }
+                .setNegativeButton("Hủy", null)
+                .show()
+        } else {
+            closeDocumentNow(index)
+        }
+    }
+
+    private fun closeDocumentNow(index: Int) {
+        if (index !in openDocuments.indices || openDocuments.size <= 1) return
+        captureActiveDocument()
+        val document = openDocuments[index]
+        // Closing a tab never discards source text: persist its latest buffer first.
+        File(projects, document.name).writeText(document.content)
+        val wasActive = index == activeDocumentIndex
+        openDocuments.removeAt(index)
+        if (index < activeDocumentIndex) activeDocumentIndex--
+        else if (wasActive) activeDocumentIndex = index.coerceAtMost(openDocuments.lastIndex)
+
+        val active = openDocuments[activeDocumentIndex]
+        currentName = active.name
+        dirty = active.dirty
+        if (wasActive) {
+            suppressEditorChanges = true
+            editor.setText(active.content)
+            editor.setSelection(active.cursorPosition.coerceIn(0, editor.text.length))
+            suppressEditorChanges = false
+            Highlighter.apply(editor.text)
+            lineNumbers.updateLineCount(editor.text)
+        }
+        prefs.edit()
+            .putString("current", currentName)
+            .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
+            .apply()
+        updateLabel()
+        refreshTabs()
+    }
+
+    private fun openLocalDocument(name: String, suppliedText: String? = null) {
+        captureActiveDocument()
+        val existingIndex = openDocuments.indexOfFirst { it.name == name }
+        if (existingIndex >= 0) {
+            if (suppliedText != null) {
+                val document = openDocuments[existingIndex]
+                document.content = suppliedText
+                document.dirty = false
+                document.cursorPosition = 0
+                File(projects, name).writeText(suppliedText)
+            }
+            if (existingIndex != activeDocumentIndex) {
+                activateDocument(existingIndex)
+            } else if (suppliedText != null) {
+                dirty = false
+                suppressEditorChanges = true
+                editor.setText(suppliedText)
+                editor.setSelection(0)
+                suppressEditorChanges = false
+                updateLabel()
+                refreshTabs()
+                Highlighter.apply(editor.text)
+                lineNumbers.updateLineCount(editor.text)
+            }
+            return
+        }
+
+        val file = File(projects, name)
+        val content = suppliedText ?: if (file.isFile) file.readText() else TEMPLATE
+        val document = OpenDocument(name, content)
+        openDocuments += document
+        // Imported files and new templates are copied into CCC's private project folder.
+        if (suppliedText != null || !file.isFile) file.writeText(content)
+
+        activeDocumentIndex = openDocuments.lastIndex
+        currentName = document.name
+        dirty = false
+        suppressEditorChanges = true
+        editor.setText(document.content)
+        editor.setSelection(0)
+        suppressEditorChanges = false
+        prefs.edit()
+            .putString("current", currentName)
+            .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
+            .apply()
+        updateLabel()
+        refreshTabs()
+        Highlighter.apply(editor.text)
+        lineNumbers.updateLineCount(editor.text)
+    }
+
+    private fun uniqueImportedName(rawName: String): String {
+        val base = safeName(rawName)
+        fun available(candidate: String): Boolean {
+            return openDocuments.none { it.name == candidate } && !File(projects, candidate).exists()
+        }
+        if (available(base)) return base
+
+        val dot = base.lastIndexOf('.')
+        val stem = if (dot > 0) base.substring(0, dot) else base
+        val extension = if (dot > 0) base.substring(dot) else ""
+        var suffix = 2
+        while (suffix < 10_000) {
+            val candidate = stem + "_" + suffix + extension
+            if (available(candidate)) return candidate
+            suffix++
+        }
+        return stem + "-" + System.currentTimeMillis() + extension
+    }
+
+    private fun importExternalDocument(uri: Uri) {
+        val display = displayName(uri) ?: "opened.cpp"
+        val name = uniqueImportedName(display)
+        val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            ?: throw java.io.IOException("Không thể đọc tệp $display")
+        // Copy into app storage so tabs remain available after the picker permission ends.
+        openLocalDocument(name, text)
+    }
+
     private fun append(s: String) {
         runOnUiThread {
             output.append(s)
@@ -448,7 +709,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_RUN, 0, "▶ Chạy").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, ID_NEW, 1, "Tệp mới")
         menu.add(0, ID_FILES, 2, "Tệp đã lưu")
-        menu.add(0, ID_OPEN, 3, "Mở từ thiết bị")
+        menu.add(0, ID_OPEN, 3, "Mở tệp (chọn nhiều)")
         menu.add(0, ID_EXPORT, 4, "Xuất ra thiết bị")
         menu.add(0, ID_FIND_REPLACE, 5, "Tìm & thay thế")
         menu.add(0, ID_TOOLCHAIN, 6, "Cài toolchain")
@@ -456,6 +717,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_SDL_SAMPLE, 8, "Mẫu SDL3 (đồ họa)")
         menu.add(0, ID_CLEAR, 9, "Xóa output")
         menu.add(0, ID_REPORTS, 10, "Báo cáo lỗi gần đây")
+        menu.add(0, ID_CLOSE_TAB, 11, "Đóng tab hiện tại")
         return true
     }
 
@@ -468,6 +730,7 @@ int main(int argc, char* argv[]) {
                 Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 },
                 REQ_OPEN,
             )
@@ -485,6 +748,7 @@ int main(int argc, char* argv[]) {
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
             ID_CLEAR -> { output.text = ""; reportActions.visibility = View.GONE }
             ID_REPORTS -> showReportHistory()
+            ID_CLOSE_TAB -> requestCloseDocument(activeDocumentIndex)
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -500,25 +764,23 @@ int main(int argc, char* argv[]) {
     }
 
     private fun save() {
-        File(projects, currentName).writeText(editor.text.toString())
-        prefs.edit().putString("current", currentName).apply()
+        captureActiveDocument()
+        for (document in openDocuments) {
+            File(projects, document.name).writeText(document.content)
+            document.dirty = false
+        }
+        currentName = openDocuments.getOrNull(activeDocumentIndex)?.name ?: currentName
         dirty = false
+        prefs.edit()
+            .putString("current", currentName)
+            .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
+            .apply()
         updateLabel()
+        refreshTabs()
     }
 
     private fun load(name: String, text: String?) {
-        if (dirty) save()
-        currentName = name
-        val f = File(projects, name)
-        val content = text ?: if (f.isFile) f.readText() else TEMPLATE
-        editor.setText(content)
-        editor.setSelection(0)
-        if (text != null || !f.isFile) {
-            save()
-        }
-        dirty = false
-        updateLabel()
-        Highlighter.apply(editor.text)
+        openLocalDocument(safeName(name), text)
     }
 
     private fun askNewFile() {
@@ -741,7 +1003,7 @@ int main(int argc, char* argv[]) {
     }
 
     private fun showFiles() {
-        if (dirty) save()
+        if (dirty || openDocuments.any { it.dirty }) save()
         val files = projects.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
         if (files.isEmpty()) {
             Toast.makeText(this, "Chưa có tệp nào", Toast.LENGTH_SHORT).show()
@@ -761,15 +1023,43 @@ int main(int argc, char* argv[]) {
             finishSdlRun(resultCode, data)
             return
         }
-        val uri: Uri = data?.data ?: return
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK || data == null) return
         try {
             when (requestCode) {
                 REQ_OPEN -> {
-                    val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-                    load(safeName(displayName(uri) ?: "opened.cpp"), text)
+                    val selected = ArrayList<Uri>()
+                    data.clipData?.let { clip ->
+                        for (i in 0 until clip.itemCount) {
+                            selected.add(clip.getItemAt(i).uri)
+                        }
+                    }
+                    if (selected.isEmpty()) data.data?.let { selected.add(it) }
+                    if (selected.isEmpty()) return
+
+                    var opened = 0
+                    val failures = ArrayList<String>()
+                    for (uri in selected.distinct()) {
+                        try {
+                            importExternalDocument(uri)
+                            opened++
+                        } catch (e: Exception) {
+                            failures += (displayName(uri) ?: uri.lastPathSegment.orEmpty()) + ": " + e.message
+                        }
+                    }
+                    if (opened > 0) {
+                        Toast.makeText(this, "Đã mở " + opened + " tệp trong CCC", Toast.LENGTH_SHORT).show()
+                    }
+                    if (failures.isNotEmpty()) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Không mở được " + failures.size + " tệp")
+                            .setMessage(failures.joinToString("\n").take(4000))
+                            .setPositiveButton("Đóng", null)
+                            .show()
+                    }
                 }
                 REQ_EXPORT -> {
+                    val uri = data.data ?: return
+                    captureActiveDocument()
                     contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
                         it.write(editor.text.toString())
                     }
@@ -777,7 +1067,7 @@ int main(int argc, char* argv[]) {
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Lỗi: " + e.message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1045,7 +1335,7 @@ int main(int argc, char* argv[]) {
 
     override fun onPause() {
         super.onPause()
-        if (dirty) save()
+        if (dirty || openDocuments.any { it.dirty }) save()
     }
 
     /**

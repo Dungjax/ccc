@@ -8,7 +8,8 @@
 - Tìm & thay thế: tìm tiến/lùi, phân biệt hoa thường, thay thế từng kết quả hoặc toàn bộ
 - Biên dịch bằng clang/lld + libc++ (C++17/20 đầy đủ), hiển thị lỗi/cảnh báo của trình biên dịch
 - Chạy chương trình, nhập stdin, giới hạn thời gian, nút dừng
-- Quản lý tệp, mở/xuất tệp từ bộ nhớ thiết bị (Storage Access Framework)
+- Quản lý tệp, mở nhiều tệp cùng lúc trong các tab; chọn nhiều tệp từ bộ nhớ thiết bị (Storage Access Framework)
+- Chuyển tab để làm việc với từng tệp; nhấn giữ tab để đóng (tệp có thay đổi sẽ được lưu trước khi đóng)
 
 ## Cách dùng
 1. Vào tab **Actions** của repo, chạy workflow **Toolchain** một lần. Nó đóng gói clang cho Android
