@@ -269,12 +269,11 @@ int main(int argc, char* argv[]) {
                             if (!document.dirty) {
                                 document.dirty = true
                                 dirty = true
-                                updateLabel()
                                 refreshTabs()
                             }
                         } else {
                             dirty = true
-                            updateLabel()
+                            refreshTabs()
                         }
                     }
                     if (::lineNumbers.isInitialized) lineNumbers.updateLineCount(s)
@@ -472,7 +471,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
         Highlighter.apply(editor.text)
         lineNumbers.updateLineCount(editor.text)
@@ -524,7 +522,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
     }
 
@@ -547,7 +544,6 @@ int main(int argc, char* argv[]) {
                 editor.setText(suppliedText)
                 editor.setSelection(0)
                 suppressEditorChanges = false
-                updateLabel()
                 refreshTabs()
                 Highlighter.apply(editor.text)
                 lineNumbers.updateLineCount(editor.text)
@@ -573,7 +569,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
         Highlighter.apply(editor.text)
         lineNumbers.updateLineCount(editor.text)
@@ -702,7 +697,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_SDL_SAMPLE, 8, "SDL3 sample (graphics)")
         menu.add(0, ID_CLEAR, 9, "Clear output")
         menu.add(0, ID_REPORTS, 10, "Recent error reports")
-        menu.add(0, ID_CLOSE_TAB, 11, "Close tab hiện tại")
+        menu.add(0, ID_CLOSE_TAB, 11, "Close current tab")
         return true
     }
 
@@ -760,7 +755,6 @@ int main(int argc, char* argv[]) {
             .putString("current", currentName)
             .putStringSet(PREF_OPEN_FILES, openDocuments.map { it.name }.toSet())
             .apply()
-        updateLabel()
         refreshTabs()
     }
 
@@ -1048,7 +1042,7 @@ int main(int argc, char* argv[]) {
                     contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use {
                         it.write(editor.text.toString())
                     }
-                    Toast.makeText(this, "Đã xuất file(s)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "File exported.", Toast.LENGTH_SHORT).show()
                 }
             }
         } catch (e: Exception) {
