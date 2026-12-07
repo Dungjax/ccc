@@ -381,6 +381,7 @@ int main(int argc, char* argv[]) {
         }
         val actions = listOf(
             ID_RUN to "▶ Run",
+            ID_OUTPUT to "Output",
             ID_NEW to "+ New",
             ID_FILES to "Files",
             ID_OPEN to "Open",
@@ -392,7 +393,6 @@ int main(int argc, char* argv[]) {
             ID_SDL_SAMPLE to "SDL3",
             ID_CLEAR to "Clear",
             ID_REPORTS to "Reports",
-            ID_OUTPUT to "Output",
         )
         for ((id, label) in actions) {
             val button = Button(this).apply {
