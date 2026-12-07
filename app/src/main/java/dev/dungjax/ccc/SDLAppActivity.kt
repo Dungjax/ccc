@@ -85,10 +85,28 @@ class SDLAppActivity : SDLActivity() {
         intent.getStringExtra("cxx")?.let {
             try {
                 System.load(it)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                // The user's library will probably fail to load next; remember why.
+                recordLoadError("libc++_shared.so: ${t.message}")
             }
         }
-        super.loadLibraries()
+        try {
+            super.loadLibraries()
+        } catch (t: Throwable) {
+            // SDL shows its own dialog and then finishes, which would otherwise look like a
+            // normal exit. Record the cause for the IDE process, then let SDL handle it as before.
+            recordLoadError(t.message ?: t.javaClass.simpleName)
+            throw t
+        }
+    }
+
+    /** Appends a load-failure record to the shared crash marker (best effort). */
+    private fun recordLoadError(message: String) {
+        val path = intent.getStringExtra("crashMarker") ?: return
+        try {
+            java.io.File(path).appendText("CCC_CRASH|LOAD_ERROR|" + message.replace('\n', ' ') + "\n")
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
