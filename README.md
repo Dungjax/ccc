@@ -31,3 +31,9 @@ Chương trình có `#include <SDL3/SDL.h>` được IDE tự nhận diện: bi�
   Đặt 28 (như Termux) để chạy được clang và chương trình vừa biên dịch. Vì vậy không đưa lên Google Play được.
 - Chỉ hỗ trợ thiết bị arm64.
 - Cờ biên dịch, URL toolchain, giới hạn thời gian chỉnh trong menu ⋮ → **Cài đặt biên dịch**.
+
+## Error handling and crash reports
+
+CCC records compiler diagnostics, ordinary runtime failures, uncaught C++ exceptions, `std::terminate()`, supported fatal native signals, timeouts and manual stops. Reports are saved locally and can be reviewed, copied or deleted from **Báo cáo lỗi gần đây** in the menu. Both standard executables and SDL3 libraries link a small cached native crash recorder; SDL3 remains hosted in the isolated `:sdl` Activity process.
+
+See [docs/ERROR_REPORTING.md](docs/ERROR_REPORTING.md) for architecture, technical limitations and the test plan. Host-side checks run as part of the APK workflows; SDL lifecycle and Android debuggerd behavior still require manual device testing.
