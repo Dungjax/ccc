@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         const val ID_SDL_SAMPLE = 9
         const val ID_FIND_REPLACE = 10
         const val ID_REPORTS = 11
+        const val ID_CLOSE_TAB = 12
         const val REQ_SDL = 3
         const val PREF_OPEN_FILES = "open_files"
         const val PENDING_SDL_PROGRAM = "pending_sdl_program"
@@ -708,7 +709,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_RUN, 0, "▶ Chạy").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, ID_NEW, 1, "Tệp mới")
         menu.add(0, ID_FILES, 2, "Tệp đã lưu")
-        menu.add(0, ID_OPEN, 3, "Mở từ thiết bị")
+        menu.add(0, ID_OPEN, 3, "Mở tệp (chọn nhiều)")
         menu.add(0, ID_EXPORT, 4, "Xuất ra thiết bị")
         menu.add(0, ID_FIND_REPLACE, 5, "Tìm & thay thế")
         menu.add(0, ID_TOOLCHAIN, 6, "Cài toolchain")
@@ -716,6 +717,7 @@ int main(int argc, char* argv[]) {
         menu.add(0, ID_SDL_SAMPLE, 8, "Mẫu SDL3 (đồ họa)")
         menu.add(0, ID_CLEAR, 9, "Xóa output")
         menu.add(0, ID_REPORTS, 10, "Báo cáo lỗi gần đây")
+        menu.add(0, ID_CLOSE_TAB, 11, "Đóng tab hiện tại")
         return true
     }
 
@@ -746,6 +748,7 @@ int main(int argc, char* argv[]) {
             ID_SDL_SAMPLE -> load("sdl_demo.cpp", SDL_TEMPLATE)
             ID_CLEAR -> { output.text = ""; reportActions.visibility = View.GONE }
             ID_REPORTS -> showReportHistory()
+            ID_CLOSE_TAB -> requestCloseDocument(activeDocumentIndex)
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -1000,7 +1003,7 @@ int main(int argc, char* argv[]) {
     }
 
     private fun showFiles() {
-        if (dirty) save()
+        if (dirty || openDocuments.any { it.dirty }) save()
         val files = projects.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
         if (files.isEmpty()) {
             Toast.makeText(this, "Chưa có tệp nào", Toast.LENGTH_SHORT).show()
@@ -1332,7 +1335,7 @@ int main(int argc, char* argv[]) {
 
     override fun onPause() {
         super.onPause()
-        if (dirty) save()
+        if (dirty || openDocuments.any { it.dirty }) save()
     }
 
     /**
