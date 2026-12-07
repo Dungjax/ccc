@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private val openDocuments = mutableListOf<OpenDocument>()
     private var activeDocumentIndex = 0
     private var suppressEditorChanges = false
+    private var outputSuppressed = false
 
     private var currentName = "main.cpp"
     private var dirty = false
@@ -435,12 +436,14 @@ int main(int argc, char* argv[]) {
 
     private fun showOutputPanel() {
         if (!::outputPanel.isInitialized) return
+        outputSuppressed = false
         outputPanel.visibility = View.VISIBLE
         refreshActionButtons()
     }
 
     private fun hideOutputPanel() {
         if (!::outputPanel.isInitialized) return
+        outputSuppressed = true
         outputPanel.visibility = View.GONE
         refreshActionButtons()
     }
@@ -693,7 +696,7 @@ int main(int argc, char* argv[]) {
 
     private fun append(s: String) {
         runOnUiThread {
-            showOutputPanel()
+            if (!outputSuppressed) showOutputPanel()
             output.append(s)
             val len = output.text.length
             if (len > MAX_OUTPUT) {
